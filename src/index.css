@@ -1,0 +1,61 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-body: "DM Sans", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle pastel background mesh */
+.playclouw-canvas-bg {
+  background-image:
+    radial-gradient(at 10% 5%, rgba(167, 139, 250, 0.14) 0px, transparent 48%),
+    radial-gradient(at 92% 12%, rgba(56, 189, 248, 0.12) 0px, transparent 45%),
+    radial-gradient(at 50% 90%, rgba(221, 214, 254, 0.14) 0px, transparent 50%);
+}
+
+.dark .playclouw-canvas-bg {
+  background-image:
+    radial-gradient(at 10% 5%, rgba(124, 58, 237, 0.16) 0px, transparent 48%),
+    radial-gradient(at 92% 12%, rgba(14, 165, 233, 0.12) 0px, transparent 45%),
+    radial-gradient(at 50% 90%, rgba(91, 33, 182, 0.12) 0px, transparent 50%);
+}
+
+/* Smooth scrollbar */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

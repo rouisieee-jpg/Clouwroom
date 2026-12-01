@@ -1,0 +1,354 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  Camera,
+  HelpCircle,
+  Lock,
+  LogOut,
+  Moon,
+  ShieldAlert,
+  Sun,
+  UserX,
+} from 'lucide-react';
+import { apiFetch, compressImageFile } from '../../lib/api';
+import { NotificationPrefs, User } from '../../types';
+import { Avatar } from '../ui/Avatar';
+import { PWAInstallButton } from '../ui/PWAInstallButton';
+
+interface SettingsViewProps {
+  currentUser: User;
+  onUserUpdated: (user: User) => void;
+  onLogout: () => void;
+  onBack: () => void;
+}
+
+const NOTIF_LABELS: { key: keyof NotificationPrefs; label: string }[] = [
+  { key: 'new_activity', label: 'Nueva actividad publicada' },
+  { key: 'game_invite', label: 'Invitación a un juego' },
+  { key: 'pending_turn', label: 'Turno pendiente en juegos a tu ritmo' },
+  { key: 'new_message', label: 'Nuevo mensaje de chat' },
+  { key: 'results_published', label: 'Resultados publicados' },
+  { key: 'new_achievement', label: 'Nuevo logro o medalla' },
+  { key: 'star_earned', label: 'Estrella obtenida' },
+  { key: 'rank_change', label: 'Cambio de posición en el ranking' },
+  { key: 'upcoming_event', label: 'Próximo evento del equipo' },
+];
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  currentUser,
+  onUserUpdated,
+  onLogout,
+  onBack,
+}) => {
+  const [alias, setAlias] = useState(currentUser.alias);
+  const [bio, setBio] = useState(currentUser.bio || '');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(currentUser.avatarUrl);
+  const [theme, setTheme] = useState<'light' | 'dark'>(currentUser.themePreference || 'light');
+  const [privacyShowActivity, setPrivacyShowActivity] = useState(currentUser.privacyShowActivity);
+  const [prefs, setPrefs] = useState<NotificationPrefs>({
+    new_activity: true,
+    game_invite: true,
+    pending_turn: true,
+    new_message: true,
+    results_published: true,
+    new_achievement: true,
+    star_earned: true,
+    rank_change: true,
+    upcoming_event: true,
+    ...(currentUser.notificationPrefs || {}),
+  });
+  const [newPassword, setNewPassword] = useState('');
+  const [blocks, setBlocks] = useState<any[]>([]);
+  const [myReports, setMyReports] = useState<any[]>([]);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  const loadSafety = async () => {
+    try {
+      const [bRes, rRes] = await Promise.all([
+        apiFetch<{ blocks: any[] }>('/api/safety/blocks'),
+        apiFetch<{ reports: any[] }>('/api/safety/reports/mine'),
+      ]);
+      setBlocks(bRes.blocks || []);
+      setMyReports(rRes.reports || []);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    loadSafety();
+  }, []);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const compressed = await compressImageFile(file, 400);
+    setAvatarUrl(compressed);
+  };
+
+  const handleSaveSettings = async (overrideTheme?: 'light' | 'dark') => {
+    setSavedMsg(null);
+    const chosenTheme = overrideTheme || theme;
+    try {
+      const res = await apiFetch<{ user: User }>('/api/auth/profile/me', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          alias,
+          bio,
+          avatarUrl,
+          themePreference: chosenTheme,
+          privacyShowActivity,
+          notificationPrefs: prefs,
+          ...(newPassword.length >= 6 ? { newPassword } : {}),
+        }),
+      });
+      setNewPassword('');
+      onUserUpdated(res.user);
+      setSavedMsg('Configuración guardada correctamente.');
+    } catch (err: any) {
+      setSavedMsg(err.message || 'Error guardando ajustes.');
+    }
+  };
+
+  const handleUnblock = async (blockedId: number) => {
+    await apiFetch(`/api/safety/block/${blockedId}`, { method: 'DELETE' });
+    await loadSafety();
+  };
+
+  return (
+    <div className="space-y-6 max-w-3xl mx-auto">
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="min-h-[40px] px-3.5 rounded-2xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-[#181528] text-xs font-semibold inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Volver al perfil</span>
+        </button>
+        <PWAInstallButton compact />
+      </div>
+
+      <h1 className="text-2xl font-extrabold text-[#181528] dark:text-white">
+        Ajustes de PLAYCLOUW
+      </h1>
+
+      {savedMsg && (
+        <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 px-4 py-3 text-xs font-semibold text-sky-800 dark:text-sky-200">
+          {savedMsg}
+        </div>
+      )}
+
+      {/* 1. Cuenta */}
+      <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 md:p-6 space-y-4 shadow-sm">
+        <h2 className="text-base font-bold text-[#181528] dark:text-white">Cuenta y perfil</h2>
+        <div className="flex items-center gap-4">
+          <Avatar src={avatarUrl} alias={alias} size="lg" />
+          <label className="cursor-pointer min-h-[40px] px-4 rounded-2xl border border-violet-200 dark:border-violet-800 text-xs font-semibold inline-flex items-center gap-2">
+            <Camera className="w-4 h-4 text-violet-600" />
+            <span>Cambiar foto</span>
+            <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Alias visible</label>
+            <input
+              type="text"
+              value={alias}
+              onChange={(e) => setAlias(e.target.value)}
+              className="w-full min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Correo</label>
+            <input
+              type="text"
+              disabled
+              value={currentUser.email}
+              className="w-full min-h-[42px] rounded-2xl border border-violet-100 dark:border-violet-900 bg-slate-50 dark:bg-[#120F20]/50 px-3.5 text-sm text-slate-500"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-500 mb-1">Biografía corta</label>
+          <textarea
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            rows={2}
+            placeholder="Cuéntale al equipo tus juegos o música favorita..."
+            className="w-full rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] p-3 text-sm"
+          />
+        </div>
+      </section>
+
+      {/* 2. Apariencia (Tema Claro / Oscuro) */}
+      <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 md:p-6 space-y-3 shadow-sm">
+        <h2 className="text-base font-bold text-[#181528] dark:text-white">Apariencia</h2>
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setTheme('light');
+              handleSaveSettings('light');
+            }}
+            className={`min-h-[54px] rounded-2xl border flex items-center justify-center gap-2 text-sm font-semibold ${
+              theme === 'light'
+                ? 'border-violet-500 bg-[#F3F0FF] text-violet-900'
+                : 'border-violet-100 dark:border-violet-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Sun className="w-4 h-4 text-amber-500" />
+            <span>Tema Claro</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTheme('dark');
+              handleSaveSettings('dark');
+            }}
+            className={`min-h-[54px] rounded-2xl border flex items-center justify-center gap-2 text-sm font-semibold ${
+              theme === 'dark'
+                ? 'border-violet-500 bg-violet-950/70 text-white'
+                : 'border-violet-100 dark:border-violet-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Moon className="w-4 h-4 text-sky-400" />
+            <span>Tema Oscuro</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 3. Notificaciones */}
+      <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 md:p-6 space-y-3 shadow-sm">
+        <div className="flex items-center gap-2">
+          <Bell className="w-4 h-4 text-violet-600 dark:text-violet-300" />
+          <h2 className="text-base font-bold text-[#181528] dark:text-white">Notificaciones</h2>
+        </div>
+        <div className="divide-y divide-violet-100 dark:divide-violet-900/40">
+          {NOTIF_LABELS.map((item) => (
+            <label key={item.key} className="py-2.5 flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-slate-700 dark:text-slate-200">{item.label}</span>
+              <input
+                type="checkbox"
+                checked={Boolean(prefs[item.key])}
+                onChange={(e) => setPrefs((p) => ({ ...p, [item.key]: e.target.checked }))}
+                className="w-5 h-5 accent-violet-600 rounded"
+              />
+            </label>
+          ))}
+        </div>
+      </section>
+
+      {/* 4. Privacidad y Seguridad */}
+      <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 md:p-6 space-y-4 shadow-sm">
+        <div className="flex items-center gap-2">
+          <Lock className="w-4 h-4 text-sky-500" />
+          <h2 className="text-base font-bold text-[#181528] dark:text-white">Privacidad y Seguridad</h2>
+        </div>
+        <label className="flex items-center justify-between gap-3 cursor-pointer">
+          <span className="text-sm text-slate-700 dark:text-slate-200">
+            Mostrar mi historial de partidas recientes a otros integrantes
+          </span>
+          <input
+            type="checkbox"
+            checked={privacyShowActivity}
+            onChange={(e) => setPrivacyShowActivity(e.target.checked)}
+            className="w-5 h-5 accent-violet-600"
+          />
+        </label>
+        <div>
+          <label className="block text-xs font-medium text-slate-500 mb-1">
+            Cambiar contraseña (deja en blanco si no deseas cambiarla)
+          </label>
+          <input
+            type="password"
+            minLength={6}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Nueva contraseña (mínimo 6 caracteres)"
+            className="w-full min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3.5 text-sm"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleSaveSettings()}
+          className="w-full min-h-[44px] rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold"
+        >
+          Guardar cambios de configuración
+        </button>
+      </section>
+
+      {/* 5. Usuarios bloqueados y Reportes */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 space-y-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <UserX className="w-4 h-4 text-rose-500" />
+            <h2 className="text-sm font-bold text-[#181528] dark:text-white">Usuarios bloqueados</h2>
+          </div>
+          {blocks.length === 0 ? (
+            <p className="text-xs text-slate-500">No has bloqueado a ningún integrante.</p>
+          ) : (
+            blocks.map((b) => (
+              <div key={b.block.id} className="flex items-center justify-between text-xs">
+                <span className="font-semibold">{b.alias}</span>
+                <button
+                  type="button"
+                  onClick={() => handleUnblock(b.block.blockedId)}
+                  className="text-violet-600 font-semibold"
+                >
+                  Desbloquear
+                </button>
+              </div>
+            ))
+          )}
+        </section>
+
+        <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 space-y-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-amber-500" />
+            <h2 className="text-sm font-bold text-[#181528] dark:text-white">Mis reportes</h2>
+          </div>
+          {myReports.length === 0 ? (
+            <p className="text-xs text-slate-500">No tienes reportes enviados.</p>
+          ) : (
+            myReports.map((r) => (
+              <div key={r.report.id} className="text-xs space-y-0.5">
+                <p className="font-semibold">{r.reportedAlias} · {r.report.reason}</p>
+                <p className="text-slate-500">Estado: {r.report.status}</p>
+              </div>
+            ))
+          )}
+        </section>
+      </div>
+
+      {/* 6. Ayuda, Info y Cerrar sesión */}
+      <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 md:p-6 space-y-4 shadow-sm">
+        <div className="flex items-start gap-3">
+          <HelpCircle className="w-5 h-5 text-violet-600 dark:text-violet-300 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="text-sm font-bold text-[#181528] dark:text-white">
+              Ayuda e información de PLAYCLOUW
+            </h2>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              PLAYCLOUW es la comunidad privada de nuestro equipo. Las estrellas se otorgan automáticamente al completar actividades válidas (1 estrella por actividad completada) y se conservan de forma permanente en tu historial.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onLogout}
+          className="w-full min-h-[44px] rounded-2xl border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-sm font-semibold inline-flex items-center justify-center gap-2"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Cerrar sesión</span>
+        </button>
+      </section>
+    </div>
+  );
+};

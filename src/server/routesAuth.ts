@@ -1,0 +1,528 @@
+import crypto from 'crypto';
+import { Router } from 'express';
+import { db } from '../db/index.ts';
+import {
+  users,
+  invites,
+  sessions,
+  passwordResets,
+  notifications,
+  defaultNotificationPrefs,
+} from '../db/schema.ts';
+import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import {
+  AuthRequest,
+  clearSessionCookie,
+  createSessionCookie,
+  hashPassword,
+  hashToken,
+  isInitialAdminCandidate,
+  parseCookieHeader,
+  requireAuth,
+  resolveUserFromRequest,
+  sanitizeUser,
+  SESSION_COOKIE_NAME,
+  verifyPassword,
+} from './auth.ts';
+import { adminAuth } from '../lib/firebase-admin.ts';
+import { ensureInitialTeamData } from './seed.ts';
+
+export const authRouter = Router();
+
+function validateSafeImageUrl(url: unknown): string | null {
+  if (typeof url !== 'string' || !url.trim()) return null;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('data:image/') && trimmed.length <= 600_000) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/src/assets/images/')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return trimmed;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+authRouter.post('/register', async (req, res) => {
+  try {
+    await ensureInitialTeamData();
+    const { username, alias, email, password, avatarUrl, inviteCode } = req.body || {};
+
+    const cleanUsername = String(username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    const cleanAlias = String(alias || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const rawPassword = String(password || '');
+    const cleanInvite = String(inviteCode || '').trim().toUpperCase();
+
+    if (cleanUsername.length < 3 || cleanUsername.length > 24) {
+      return res.status(400).json({ error: 'El nombre de usuario debe tener entre 3 y 24 caracteres.' });
+    }
+    if (cleanAlias.length < 2 || cleanAlias.length > 32) {
+      return res.status(400).json({ error: 'El alias debe tener entre 2 y 32 caracteres.' });
+    }
+    if (!cleanEmail.includes('@') || cleanEmail.length < 5) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+    }
+    if (rawPassword.length < 6) {
+      return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+    }
+
+    const existing = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(or(eq(users.email, cleanEmail), eq(users.username, cleanUsername)));
+
+    if (existing.length > 0) {
+      return res.status(409).json({ error: 'Ese correo o nombre de usuario ya está registrado.' });
+    }
+
+    const isAdmin = await isInitialAdminCandidate(cleanEmail);
+    let assignedStatus: 'approved' | 'pending' = isAdmin ? 'approved' : 'pending';
+    let usedInviteId: number | null = null;
+
+    if (!isAdmin && cleanInvite) {
+      const [inviteRow] = await db
+        .select()
+        .from(invites)
+        .where(and(eq(invites.code, cleanInvite), eq(invites.isActive, true)));
+
+      if (!inviteRow) {
+        return res.status(400).json({ error: 'El código de invitación no es válido o fue desactivado.' });
+      }
+      if (inviteRow.expiresAt && inviteRow.expiresAt < new Date()) {
+        return res.status(400).json({ error: 'El código de invitación ha expirado.' });
+      }
+      if (inviteRow.usesCount >= inviteRow.maxUses) {
+        return res.status(400).json({ error: 'Este código alcanzó el límite máximo de usos.' });
+      }
+      usedInviteId = inviteRow.id;
+      if (inviteRow.autoApprove) {
+        assignedStatus = 'approved';
+      }
+    }
+
+    const passwordHash = await hashPassword(rawPassword);
+    const safeAvatar = validateSafeImageUrl(avatarUrl);
+    const uid = `local_${crypto.randomUUID()}`;
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid,
+        username: cleanUsername,
+        alias: cleanAlias,
+        email: cleanEmail,
+        passwordHash,
+        avatarUrl: safeAvatar,
+        role: isAdmin ? 'admin' : 'member',
+        status: assignedStatus,
+        inviteCodeUsed: cleanInvite || null,
+        notificationPrefs: defaultNotificationPrefs,
+      })
+      .returning();
+
+    if (usedInviteId) {
+      await db
+        .update(invites)
+        .set({ usesCount: sql`${invites.usesCount} + 1` })
+        .where(eq(invites.id, usedInviteId));
+    }
+
+    if (assignedStatus === 'pending') {
+      // Notify admins of new access request
+      const admins = await db.select({ id: users.id }).from(users).where(eq(users.role, 'admin'));
+      for (const adm of admins) {
+        await db.insert(notifications).values({
+          userId: adm.id,
+          type: 'new_activity',
+          title: 'Nueva solicitud de acceso',
+          body: `${cleanAlias} (@${cleanUsername}) solicitó unirse al equipo.`,
+          linkTarget: 'admin:members',
+        });
+      }
+    }
+
+    await createSessionCookie(created.id, res);
+    return res.status(201).json({
+      user: sanitizeUser(created),
+      pendingApproval: assignedStatus !== 'approved',
+    });
+  } catch (err) {
+    console.error('Register error:', err);
+    return res.status(500).json({ error: 'No se pudo completar el registro.' });
+  }
+});
+
+authRouter.post('/login', async (req, res) => {
+  try {
+    await ensureInitialTeamData();
+    const { identifier, password } = req.body || {};
+    const cleanId = String(identifier || '').trim().toLowerCase();
+    const rawPassword = String(password || '');
+
+    if (!cleanId || !rawPassword) {
+      return res.status(400).json({ error: 'Ingresa tu correo/usuario y contraseña.' });
+    }
+
+    const [userRow] = await db
+      .select()
+      .from(users)
+      .where(or(eq(users.email, cleanId), eq(users.username, cleanId)));
+
+    if (!userRow || !userRow.passwordHash) {
+      return res.status(401).json({ error: 'Credenciales incorrectas.' });
+    }
+
+    const valid = await verifyPassword(rawPassword, userRow.passwordHash);
+    if (!valid) {
+      return res.status(401).json({ error: 'Credenciales incorrectas.' });
+    }
+
+    if (userRow.status === 'suspended') {
+      return res.status(403).json({ error: 'Tu cuenta fue suspendida por administración.' });
+    }
+    if (userRow.status === 'archived') {
+      return res.status(403).json({ error: 'Esta cuenta fue archivada y ya no tiene acceso al equipo.' });
+    }
+
+    await db.update(users).set({ lastActiveAt: new Date() }).where(eq(users.id, userRow.id));
+    await createSessionCookie(userRow.id, res);
+
+    return res.json({
+      user: sanitizeUser(userRow),
+      pendingApproval: userRow.status !== 'approved',
+    });
+  } catch (err) {
+    console.error('Login error:', err);
+    return res.status(500).json({ error: 'No se pudo iniciar sesión.' });
+  }
+});
+
+authRouter.post('/google', async (req, res) => {
+  try {
+    await ensureInitialTeamData();
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Token de Google requerido.' });
+    }
+    const idToken = authHeader.slice('Bearer '.length).trim();
+    const decoded = await adminAuth.verifyIdToken(idToken);
+
+    const email = (decoded.email || '').toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: 'La cuenta de Google no incluye un correo válido.' });
+    }
+
+    const { inviteCode, alias, username } = req.body || {};
+    const cleanInvite = String(inviteCode || '').trim().toUpperCase();
+
+    const [existing] = await db
+      .select()
+      .from(users)
+      .where(or(eq(users.uid, decoded.uid), eq(users.email, email)));
+
+    if (existing) {
+      if (existing.status === 'suspended') {
+        return res.status(403).json({ error: 'Tu cuenta fue suspendida por administración.' });
+      }
+      if (existing.status === 'archived') {
+        return res.status(403).json({ error: 'Tu cuenta fue archivada.' });
+      }
+      // Link UID if needed
+      if (existing.uid !== decoded.uid) {
+        await db.update(users).set({ uid: decoded.uid, lastActiveAt: new Date() }).where(eq(users.id, existing.id));
+      } else {
+        await db.update(users).set({ lastActiveAt: new Date() }).where(eq(users.id, existing.id));
+      }
+      await createSessionCookie(existing.id, res);
+      return res.json({
+        user: sanitizeUser(existing),
+        pendingApproval: existing.status !== 'approved',
+      });
+    }
+
+    // Create new Google-backed team member
+    const isAdmin = await isInitialAdminCandidate(email);
+    let assignedStatus: 'approved' | 'pending' = isAdmin ? 'approved' : 'pending';
+    let usedInviteId: number | null = null;
+
+    if (!isAdmin && cleanInvite) {
+      const [inviteRow] = await db
+        .select()
+        .from(invites)
+        .where(and(eq(invites.code, cleanInvite), eq(invites.isActive, true)));
+
+      if (!inviteRow) {
+        return res.status(400).json({ error: 'Código de invitación inválido.' });
+      }
+      if (inviteRow.expiresAt && inviteRow.expiresAt < new Date()) {
+        return res.status(400).json({ error: 'Código de invitación expirado.' });
+      }
+      if (inviteRow.usesCount >= inviteRow.maxUses) {
+        return res.status(400).json({ error: 'El código alcanzó su límite de usos.' });
+      }
+      usedInviteId = inviteRow.id;
+      if (inviteRow.autoApprove) assignedStatus = 'approved';
+    }
+
+    const baseUsername = (
+      String(username || '').trim().toLowerCase() ||
+      email.split('@')[0]
+    )
+      .replace(/[^a-z0-9_.-]/g, '')
+      .slice(0, 18) || 'integrante';
+
+    const uniqueUsername = `${baseUsername}_${crypto.randomBytes(2).toString('hex')}`;
+    const finalAlias = String(alias || decoded.name || baseUsername).trim().slice(0, 32);
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid: decoded.uid,
+        username: uniqueUsername,
+        alias: finalAlias,
+        email,
+        avatarUrl: decoded.picture || null,
+        role: isAdmin ? 'admin' : 'member',
+        status: assignedStatus,
+        inviteCodeUsed: cleanInvite || null,
+        notificationPrefs: defaultNotificationPrefs,
+      })
+      .returning();
+
+    if (usedInviteId) {
+      await db
+        .update(invites)
+        .set({ usesCount: sql`${invites.usesCount} + 1` })
+        .where(eq(invites.id, usedInviteId));
+    }
+
+    await createSessionCookie(created.id, res);
+    return res.status(201).json({
+      user: sanitizeUser(created),
+      pendingApproval: assignedStatus !== 'approved',
+    });
+  } catch (err) {
+    console.error('Google auth error:', err);
+    return res.status(401).json({ error: 'No se pudo verificar la cuenta de Google.' });
+  }
+});
+
+authRouter.post('/logout', async (req, res) => {
+  try {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const rawToken = cookies[SESSION_COOKIE_NAME];
+    if (rawToken) {
+      await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(rawToken)));
+    }
+    clearSessionCookie(res);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Logout error:', err);
+    clearSessionCookie(res);
+    return res.json({ ok: true });
+  }
+});
+
+authRouter.get('/me', async (req, res) => {
+  try {
+    await ensureInitialTeamData();
+    const user = await resolveUserFromRequest(req);
+    if (!user) {
+      return res.json({ user: null });
+    }
+    const [{ unreadCount }] = await db
+      .select({ unreadCount: sql<number>`COUNT(*)::int` })
+      .from(notifications)
+      .where(and(eq(notifications.userId, user.id), eq(notifications.isRead, false)));
+
+    return res.json({
+      user,
+      unreadNotifications: Number(unreadCount ?? 0),
+    });
+  } catch (err) {
+    console.error('Me endpoint error:', err);
+    return res.json({ user: null });
+  }
+});
+
+// Submit invite code while waiting in pending approval state
+authRouter.post('/redeem-invite', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.authUser!;
+    const cleanInvite = String(req.body?.inviteCode || '').trim().toUpperCase();
+    if (!cleanInvite) {
+      return res.status(400).json({ error: 'Ingresa un código de invitación.' });
+    }
+
+    const [inviteRow] = await db
+      .select()
+      .from(invites)
+      .where(and(eq(invites.code, cleanInvite), eq(invites.isActive, true)));
+
+    if (!inviteRow) {
+      return res.status(400).json({ error: 'Código de invitación inválido.' });
+    }
+    if (inviteRow.expiresAt && inviteRow.expiresAt < new Date()) {
+      return res.status(400).json({ error: 'El código ha expirado.' });
+    }
+    if (inviteRow.usesCount >= inviteRow.maxUses) {
+      return res.status(400).json({ error: 'Código sin usos disponibles.' });
+    }
+
+    const newStatus = inviteRow.autoApprove ? 'approved' : user.status;
+    const [updated] = await db
+      .update(users)
+      .set({ status: newStatus, inviteCodeUsed: cleanInvite })
+      .where(eq(users.id, user.id))
+      .returning();
+
+    await db
+      .update(invites)
+      .set({ usesCount: sql`${invites.usesCount} + 1` })
+      .where(eq(invites.id, inviteRow.id));
+
+    return res.json({ user: sanitizeUser(updated) });
+  } catch (err) {
+    console.error('Redeem invite error:', err);
+    return res.status(500).json({ error: 'Error al validar la invitación.' });
+  }
+});
+
+// Password reset request & confirmation (team-safe recovery flow)
+authRouter.post('/password-reset/request', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: 'Ingresa tu correo electrónico.' });
+    }
+    const [target] = await db.select().from(users).where(eq(users.email, email));
+    if (target) {
+      const code = String(crypto.randomInt(100000, 999999));
+      await db.insert(passwordResets).values({
+        userId: target.id,
+        codeHash: hashToken(code),
+        expiresAt: new Date(Date.now() + 20 * 60 * 1000),
+      });
+      // Notify admins so the team admin can share the verification code securely with the teammate
+      const admins = await db.select({ id: users.id }).from(users).where(eq(users.role, 'admin'));
+      for (const adm of admins) {
+        await db.insert(notifications).values({
+          userId: adm.id,
+          type: 'new_activity',
+          title: `Recuperación solicitada (${target.alias})`,
+          body: `Código temporal de recuperación para @${target.username}: ${code} (expira en 20 min).`,
+          linkTarget: 'admin:members',
+        });
+      }
+    }
+    return res.json({
+      ok: true,
+      message: 'Si tu correo está registrado, se generó un código de recuperación temporal. Solicítalo a administración para restablecer tu contraseña.',
+    });
+  } catch (err) {
+    console.error('Password reset request error:', err);
+    return res.status(500).json({ error: 'Error procesando la solicitud.' });
+  }
+});
+
+authRouter.post('/password-reset/confirm', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!email || !code || newPassword.length < 6) {
+      return res.status(400).json({ error: 'Completa correo, código y contraseña (mínimo 6 caracteres).' });
+    }
+
+    const [target] = await db.select().from(users).where(eq(users.email, email));
+    if (!target) {
+      return res.status(400).json({ error: 'Código inválido o expirado.' });
+    }
+
+    const [resetRow] = await db
+      .select()
+      .from(passwordResets)
+      .where(
+        and(
+          eq(passwordResets.userId, target.id),
+          eq(passwordResets.codeHash, hashToken(code)),
+          isNull(passwordResets.usedAt),
+          gt(passwordResets.expiresAt, new Date())
+        )
+      )
+      .orderBy(desc(passwordResets.createdAt));
+
+    if (!resetRow) {
+      return res.status(400).json({ error: 'Código inválido o expirado.' });
+    }
+
+    const newHash = await hashPassword(newPassword);
+    await db.update(users).set({ passwordHash: newHash }).where(eq(users.id, target.id));
+    await db.update(passwordResets).set({ usedAt: new Date() }).where(eq(passwordResets.id, resetRow.id));
+
+    return res.json({ ok: true, message: 'Contraseña actualizada correctamente.' });
+  } catch (err) {
+    console.error('Password reset confirm error:', err);
+    return res.status(500).json({ error: 'No se pudo actualizar la contraseña.' });
+  }
+});
+
+authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const current = req.authUser!;
+    const {
+      alias,
+      bio,
+      avatarUrl,
+      themePreference,
+      privacyShowActivity,
+      notificationPrefs,
+      newPassword,
+    } = req.body || {};
+
+    const updateValues: Partial<typeof users.$inferInsert> = {};
+
+    if (typeof alias === 'string' && alias.trim().length >= 2 && alias.trim().length <= 32) {
+      updateValues.alias = alias.trim();
+    }
+    if (typeof bio === 'string') {
+      updateValues.bio = bio.trim().slice(0, 240);
+    }
+    if (avatarUrl !== undefined) {
+      updateValues.avatarUrl = avatarUrl ? validateSafeImageUrl(avatarUrl) : null;
+    }
+    if (themePreference === 'light' || themePreference === 'dark') {
+      updateValues.themePreference = themePreference;
+    }
+    if (typeof privacyShowActivity === 'boolean') {
+      updateValues.privacyShowActivity = privacyShowActivity;
+    }
+    if (notificationPrefs && typeof notificationPrefs === 'object') {
+      updateValues.notificationPrefs = {
+        ...defaultNotificationPrefs,
+        ...current.notificationPrefs,
+        ...notificationPrefs,
+      };
+    }
+    if (typeof newPassword === 'string' && newPassword.length >= 6) {
+      updateValues.passwordHash = await hashPassword(newPassword);
+    }
+
+    const [updated] = await db
+      .update(users)
+      .set(updateValues)
+      .where(eq(users.id, current.id))
+      .returning();
+
+    return res.json({ user: sanitizeUser(updated) });
+  } catch (err) {
+    console.error('Update profile error:', err);
+    return res.status(500).json({ error: 'No se pudo actualizar tu perfil.' });
+  }
+});
