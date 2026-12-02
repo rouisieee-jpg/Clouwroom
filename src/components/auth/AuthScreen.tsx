@@ -13,7 +13,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase';
-import { apiFetch, compressImageFile, setFirebaseTokenInMemory } from '../../lib/api';
+import { apiFetch, compressImageFile, isNativeApp, setFirebaseTokenInMemory } from '../../lib/api';
 import { User } from '../../types';
 import { Avatar } from '../ui/Avatar';
 import { PWAInstallButton } from '../ui/PWAInstallButton';
@@ -98,6 +98,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    if (isNativeApp()) {
+      setError('En la app Android inicia sesión con tu correo/usuario y contraseña.');
+      return;
+    }
     setLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleAuthProvider);

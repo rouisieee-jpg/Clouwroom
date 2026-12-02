@@ -146,10 +146,12 @@ authRouter.post('/register', async (req, res) => {
       }
     }
 
-    await createSessionCookie(created.id, res);
+    const rawToken = await createSessionCookie(created.id, res);
+    const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
     return res.status(201).json({
       user: sanitizeUser(created),
       pendingApproval: assignedStatus !== 'approved',
+      ...(isCapacitor ? { sessionToken: rawToken } : {}),
     });
   } catch (err) {
     console.error('Register error:', err);
@@ -190,11 +192,13 @@ authRouter.post('/login', async (req, res) => {
     }
 
     await db.update(users).set({ lastActiveAt: new Date() }).where(eq(users.id, userRow.id));
-    await createSessionCookie(userRow.id, res);
+    const rawToken = await createSessionCookie(userRow.id, res);
+    const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
 
     return res.json({
       user: sanitizeUser(userRow),
       pendingApproval: userRow.status !== 'approved',
+      ...(isCapacitor ? { sessionToken: rawToken } : {}),
     });
   } catch (err) {
     console.error('Login error:', err);
@@ -238,10 +242,12 @@ authRouter.post('/google', async (req, res) => {
       } else {
         await db.update(users).set({ lastActiveAt: new Date() }).where(eq(users.id, existing.id));
       }
-      await createSessionCookie(existing.id, res);
+      const rawToken = await createSessionCookie(existing.id, res);
+      const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
       return res.json({
         user: sanitizeUser(existing),
         pendingApproval: existing.status !== 'approved',
+        ...(isCapacitor ? { sessionToken: rawToken } : {}),
       });
     }
 
@@ -301,10 +307,12 @@ authRouter.post('/google', async (req, res) => {
         .where(eq(invites.id, usedInviteId));
     }
 
-    await createSessionCookie(created.id, res);
+    const rawToken = await createSessionCookie(created.id, res);
+    const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
     return res.status(201).json({
       user: sanitizeUser(created),
       pendingApproval: assignedStatus !== 'approved',
+      ...(isCapacitor ? { sessionToken: rawToken } : {}),
     });
   } catch (err) {
     console.error('Google auth error:', err);
@@ -315,7 +323,8 @@ authRouter.post('/google', async (req, res) => {
 authRouter.post('/logout', async (req, res) => {
   try {
     const cookies = parseCookieHeader(req.headers.cookie);
-    const rawToken = cookies[SESSION_COOKIE_NAME];
+    const headerToken = typeof req.headers['x-session-token'] === 'string' ? req.headers['x-session-token'].trim() : '';
+    const rawToken = cookies[SESSION_COOKIE_NAME] || headerToken;
     if (rawToken) {
       await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(rawToken)));
     }

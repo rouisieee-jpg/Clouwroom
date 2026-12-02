@@ -14,6 +14,32 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '4mb' }));
 
+  // CORS for native Capacitor Android/iOS shells
+  const allowedOrigins = new Set([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+    'http://localhost:3000',
+    ...(process.env.APP_URL ? [process.env.APP_URL.replace(/\/$/, '')] : []),
+  ]);
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With, X-Session-Token, X-Client-Platform'
+      );
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
   // CSRF protection for cookie-authenticated API mutations
   app.use('/api', csrfProtection);
 
@@ -54,10 +80,12 @@ async function startServer() {
 
     try {
       const tokenParam = url.searchParams.get('token');
+      const sessionParam = url.searchParams.get('session');
       const fakeReq = {
         headers: {
           ...req.headers,
           ...(tokenParam ? { authorization: `Bearer ${tokenParam}` } : {}),
+          ...(sessionParam ? { 'x-session-token': sessionParam } : {}),
         },
       } as unknown as express.Request;
 

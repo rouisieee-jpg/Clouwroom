@@ -138,9 +138,10 @@ export async function resolveUserFromRequest(req: Request): Promise<AuthUser | n
     }
   }
 
-  // 2. Check HttpOnly session cookie
+  // 2. Check HttpOnly session cookie or native X-Session-Token header
   const cookies = parseCookieHeader(req.headers.cookie);
-  const rawToken = cookies[SESSION_COOKIE_NAME];
+  const headerToken = typeof req.headers['x-session-token'] === 'string' ? req.headers['x-session-token'].trim() : '';
+  const rawToken = cookies[SESSION_COOKIE_NAME] || headerToken;
   if (!rawToken) return null;
 
   const tokenHash = hashToken(rawToken);

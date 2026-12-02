@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getFirebaseTokenInMemory } from './api';
+import { getApiBaseUrl, getFirebaseTokenInMemory, getNativeSessionToken } from './api';
 
 type Listener = (msg: { channel: string; event: string; payload: any }) => void;
 
@@ -19,10 +19,19 @@ class RealtimeClient {
     if (this.isConnecting) return;
     this.isConnecting = true;
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const apiBase = getApiBaseUrl();
+    const wsOrigin = apiBase
+      ? apiBase.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:')
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+
+    const params = new URLSearchParams();
     const token = getFirebaseTokenInMemory();
-    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws${qs}`);
+    const session = getNativeSessionToken();
+    if (token) params.set('token', token);
+    if (session) params.set('session', session);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+
+    const ws = new WebSocket(`${wsOrigin}/ws${qs}`);
     this.ws = ws;
 
     ws.onopen = () => {

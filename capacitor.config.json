@@ -1,0 +1,12 @@
+{
+  "appId": "com.playclouw.app",
+  "appName": "PLAYCLOUW",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#FAF9FE",
+    "allowMixedContent": false
+  }
+}
