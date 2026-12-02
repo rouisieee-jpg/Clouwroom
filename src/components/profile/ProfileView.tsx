@@ -139,7 +139,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 className="min-h-[42px] px-4 rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#211D35] text-xs font-semibold text-[#181528] dark:text-white inline-flex items-center gap-1.5"
               >
                 <Settings className="w-4 h-4 text-violet-600 dark:text-violet-300" />
-                <span>Ajustes</span>
+                <span>Editar perfil y ajustes</span>
               </button>
             </div>
           )}

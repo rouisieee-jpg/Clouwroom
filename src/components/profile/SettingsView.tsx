@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Bell,
   Camera,
+  Check,
+  CheckCircle2,
   HelpCircle,
   Lock,
   LogOut,
@@ -41,6 +43,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
   onBack,
 }) => {
+  const [username, setUsername] = useState(currentUser.username);
   const [alias, setAlias] = useState(currentUser.alias);
   const [bio, setBio] = useState(currentUser.bio || '');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(currentUser.avatarUrl);
@@ -62,6 +65,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [blocks, setBlocks] = useState<any[]>([]);
   const [myReports, setMyReports] = useState<any[]>([]);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileConfirmed, setProfileConfirmed] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
   const loadSafety = async () => {
     try {
@@ -85,15 +91,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!file) return;
     const compressed = await compressImageFile(file, 400);
     setAvatarUrl(compressed);
+    setProfileConfirmed(false);
+  };
+
+  const handleConfirmProfileUpdate = async () => {
+    setProfileError(null);
+    setProfileConfirmed(false);
+    setSavingProfile(true);
+    try {
+      const res = await apiFetch<{ user: User }>('/api/auth/profile/me', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          username,
+          alias,
+          bio,
+          avatarUrl,
+        }),
+      });
+      setUsername(res.user.username);
+      setAlias(res.user.alias);
+      setAvatarUrl(res.user.avatarUrl);
+      onUserUpdated(res.user);
+      setProfileConfirmed(true);
+      setSavedMsg('Foto de perfil, nombre de usuario y alias actualizados.');
+    } catch (err: any) {
+      setProfileError(err.message || 'No se pudo actualizar el perfil.');
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleSaveSettings = async (overrideTheme?: 'light' | 'dark') => {
     setSavedMsg(null);
+    setProfileError(null);
     const chosenTheme = overrideTheme || theme;
     try {
       const res = await apiFetch<{ user: User }>('/api/auth/profile/me', {
         method: 'PATCH',
         body: JSON.stringify({
+          username,
           alias,
           bio,
           avatarUrl,
@@ -104,7 +140,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }),
       });
       setNewPassword('');
+      setUsername(res.user.username);
+      setAlias(res.user.alias);
       onUserUpdated(res.user);
+      setProfileConfirmed(true);
       setSavedMsg('Configuración guardada correctamente.');
     } catch (err: any) {
       setSavedMsg(err.message || 'Error guardando ajustes.');
@@ -142,47 +181,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* 1. Cuenta */}
       <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 md:p-6 space-y-4 shadow-sm">
-        <h2 className="text-base font-bold text-[#181528] dark:text-white">Cuenta y perfil</h2>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-bold text-[#181528] dark:text-white">Cuenta y perfil</h2>
+          {profileConfirmed && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Actualizado</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4">
           <Avatar src={avatarUrl} alias={alias} size="lg" />
-          <label className="cursor-pointer min-h-[40px] px-4 rounded-2xl border border-violet-200 dark:border-violet-800 text-xs font-semibold inline-flex items-center gap-2">
+          <label className="cursor-pointer min-h-[40px] px-4 rounded-2xl border border-violet-200 dark:border-violet-800 text-xs font-semibold inline-flex items-center gap-2 hover:bg-violet-50 dark:hover:bg-[#211D35]">
             <Camera className="w-4 h-4 text-violet-600" />
             <span>Cambiar foto</span>
             <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
           </label>
+          {avatarUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                setAvatarUrl(null);
+                setProfileConfirmed(false);
+              }}
+              className="min-h-[40px] px-3 rounded-2xl text-xs font-medium text-slate-500 hover:text-rose-600"
+            >
+              Quitar foto
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">
+              Nombre de usuario (@)
+            </label>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, ''));
+                setProfileConfirmed(false);
+              }}
+              placeholder="tu_usuario"
+              className="w-full min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3.5 text-sm"
+            />
+          </div>
           <div>
             <label className="block text-xs font-medium text-slate-500 mb-1">Alias visible</label>
             <input
               type="text"
               value={alias}
-              onChange={(e) => setAlias(e.target.value)}
+              onChange={(e) => {
+                setAlias(e.target.value);
+                setProfileConfirmed(false);
+              }}
               className="w-full min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3.5 text-sm"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Correo</label>
-            <input
-              type="text"
-              disabled
-              value={currentUser.email}
-              className="w-full min-h-[42px] rounded-2xl border border-violet-100 dark:border-violet-900 bg-slate-50 dark:bg-[#120F20]/50 px-3.5 text-sm text-slate-500"
-            />
-          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-500 mb-1">Correo</label>
+          <input
+            type="text"
+            disabled
+            value={currentUser.email}
+            className="w-full min-h-[42px] rounded-2xl border border-violet-100 dark:border-violet-900 bg-slate-50 dark:bg-[#120F20]/50 px-3.5 text-sm text-slate-500"
+          />
         </div>
 
         <div>
           <label className="block text-xs font-medium text-slate-500 mb-1">Biografía corta</label>
           <textarea
             value={bio}
-            onChange={(e) => setBio(e.target.value)}
+            onChange={(e) => {
+              setBio(e.target.value);
+              setProfileConfirmed(false);
+            }}
             rows={2}
             placeholder="Cuéntale al equipo tus juegos o música favorita..."
             className="w-full rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] p-3 text-sm"
           />
         </div>
+
+        {profileError && (
+          <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-200">
+            {profileError}
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={savingProfile}
+          onClick={handleConfirmProfileUpdate}
+          className={`w-full min-h-[44px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all shadow-sm disabled:opacity-60 ${
+            profileConfirmed
+              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              : 'bg-violet-600 hover:bg-violet-700 text-white'
+          }`}
+        >
+          {profileConfirmed ? (
+            <>
+              <CheckCircle2 className="w-5 h-5" />
+              <span>¡Perfil confirmado y actualizado!</span>
+            </>
+          ) : (
+            <>
+              <Check className="w-5 h-5" />
+              <span>{savingProfile ? 'Actualizando perfil...' : 'Confirmar y actualizar perfil'}</span>
+            </>
+          )}
+        </button>
       </section>
 
       {/* 2. Apariencia (Tema Claro / Oscuro) */}

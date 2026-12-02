@@ -9,7 +9,7 @@ import {
   notifications,
   defaultNotificationPrefs,
 } from '../db/schema.ts';
-import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   AuthRequest,
   clearSessionCookie,
@@ -486,6 +486,7 @@ authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
   try {
     const current = req.authUser!;
     const {
+      username,
       alias,
       bio,
       avatarUrl,
@@ -497,9 +498,33 @@ authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
 
     const updateValues: Partial<typeof users.$inferInsert> = {};
 
-    if (typeof alias === 'string' && alias.trim().length >= 2 && alias.trim().length <= 32) {
-      updateValues.alias = alias.trim();
+    if (typeof username === 'string') {
+      const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+      if (cleanUsername.length < 3 || cleanUsername.length > 24) {
+        return res.status(400).json({
+          error: 'El nombre de usuario debe tener entre 3 y 24 caracteres (letras, números, ., _ o -).',
+        });
+      }
+      if (cleanUsername !== current.username) {
+        const dup = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.username, cleanUsername), ne(users.id, current.id)));
+        if (dup.length > 0) {
+          return res.status(409).json({ error: 'Ese nombre de usuario ya está en uso.' });
+        }
+      }
+      updateValues.username = cleanUsername;
     }
+
+    if (typeof alias === 'string') {
+      const cleanAlias = alias.trim();
+      if (cleanAlias.length < 2 || cleanAlias.length > 32) {
+        return res.status(400).json({ error: 'El alias debe tener entre 2 y 32 caracteres.' });
+      }
+      updateValues.alias = cleanAlias;
+    }
+
     if (typeof bio === 'string') {
       updateValues.bio = bio.trim().slice(0, 240);
     }
@@ -521,6 +546,10 @@ authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
     }
     if (typeof newPassword === 'string' && newPassword.length >= 6) {
       updateValues.passwordHash = await hashPassword(newPassword);
+    }
+
+    if (Object.keys(updateValues).length === 0) {
+      return res.json({ user: current });
     }
 
     const [updated] = await db
