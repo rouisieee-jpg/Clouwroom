@@ -5,6 +5,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Eye,
+  EyeOff,
   HelpCircle,
   Lock,
   LogOut,
@@ -62,9 +64,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ...(currentUser.notificationPrefs || {}),
   });
   const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordConfirmed, setPasswordConfirmed] = useState(false);
   const [blocks, setBlocks] = useState<any[]>([]);
   const [myReports, setMyReports] = useState<any[]>([]);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileConfirmed, setProfileConfirmed] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -121,12 +127,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleSavePasswordOnly = async () => {
+    setErrorMsg(null);
+    setSavedMsg(null);
+    setPasswordConfirmed(false);
+    if (newPassword.length < 6) {
+      setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const res = await apiFetch<{ user: User; passwordUpdated?: boolean }>('/api/auth/profile/me', {
+        method: 'PATCH',
+        body: JSON.stringify({ newPassword }),
+      });
+      setNewPassword('');
+      onUserUpdated(res.user);
+      setPasswordConfirmed(true);
+      setSavedMsg('¡Contraseña actualizada! Ya puedes iniciar sesión con tu correo o @usuario y esta contraseña.');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'No se pudo actualizar la contraseña.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
   const handleSaveSettings = async (overrideTheme?: 'light' | 'dark') => {
     setSavedMsg(null);
+    setErrorMsg(null);
     setProfileError(null);
+    if (newPassword.length > 0 && newPassword.length < 6) {
+      setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
     const chosenTheme = overrideTheme || theme;
     try {
-      const res = await apiFetch<{ user: User }>('/api/auth/profile/me', {
+      const res = await apiFetch<{ user: User; passwordUpdated?: boolean }>('/api/auth/profile/me', {
         method: 'PATCH',
         body: JSON.stringify({
           username,
@@ -139,14 +175,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ...(newPassword.length >= 6 ? { newPassword } : {}),
         }),
       });
+      if (res.passwordUpdated) {
+        setPasswordConfirmed(true);
+      }
       setNewPassword('');
       setUsername(res.user.username);
       setAlias(res.user.alias);
       onUserUpdated(res.user);
       setProfileConfirmed(true);
-      setSavedMsg('Configuración guardada correctamente.');
+      setSavedMsg(
+        res.passwordUpdated
+          ? 'Configuración y nueva contraseña guardadas correctamente.'
+          : 'Configuración guardada correctamente.'
+      );
     } catch (err: any) {
-      setSavedMsg(err.message || 'Error guardando ajustes.');
+      setErrorMsg(err.message || 'Error guardando ajustes.');
     }
   };
 
@@ -174,8 +217,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </h1>
 
       {savedMsg && (
-        <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 px-4 py-3 text-xs font-semibold text-sky-800 dark:text-sky-200">
-          {savedMsg}
+        <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-4 py-3 text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{savedMsg}</span>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-200">
+          {errorMsg}
         </div>
       )}
 
@@ -371,26 +420,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="w-5 h-5 accent-violet-600"
           />
         </label>
-        <div>
-          <label className="block text-xs font-medium text-slate-500 mb-1">
-            Cambiar contraseña (deja en blanco si no deseas cambiarla)
+        <div className="space-y-2.5">
+          <label className="block text-xs font-medium text-slate-500">
+            Crear o cambiar contraseña (mínimo 6 caracteres)
           </label>
-          <input
-            type="password"
-            minLength={6}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Nueva contraseña (mínimo 6 caracteres)"
-            className="w-full min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3.5 text-sm"
-          />
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <input
+                type={showNewPassword ? 'text' : 'password'}
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  setPasswordConfirmed(false);
+                }}
+                placeholder="Escribe tu nueva contraseña"
+                className="w-full min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] pl-3.5 pr-10 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((v) => !v)}
+                aria-label="Mostrar u ocultar contraseña"
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-violet-600 p-1"
+              >
+                {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={savingPassword || !newPassword}
+              onClick={handleSavePasswordOnly}
+              className={`min-h-[42px] px-4 rounded-2xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-all disabled:opacity-50 ${
+                passwordConfirmed
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-sky-600 hover:bg-sky-700 text-white'
+              }`}
+            >
+              {passwordConfirmed ? <CheckCircle2 className="w-4 h-4" /> : <Check className="w-4 h-4" />}
+              <span>{savingPassword ? 'Guardando...' : passwordConfirmed ? 'Guardada' : 'Guardar clave'}</span>
+            </button>
+          </div>
         </div>
 
         <button
           type="button"
           onClick={() => handleSaveSettings()}
-          className="w-full min-h-[44px] rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold"
+          className="w-full min-h-[44px] rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
         >
-          Guardar cambios de configuración
+          <Check className="w-4 h-4" />
+          <span>Guardar cambios de configuración</span>
         </button>
       </section>
 

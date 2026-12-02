@@ -60,23 +60,31 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
   const [corrAction, setCorrAction] = useState<'revoke_duplicate' | 'fix_missing_sync'>('fix_missing_sync');
   const [corrReason, setCorrReason] = useState('');
   const [corrError, setCorrError] = useState<string | null>(null);
+  const [recoveryNotifs, setRecoveryNotifs] = useState<any[]>([]);
+  const [generatedResetInfo, setGeneratedResetInfo] = useState<{
+    code: string;
+    alias: string;
+    email: string;
+  } | null>(null);
 
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<any>(null);
 
   const loadAll = async () => {
     try {
-      const [mRes, iRes, sRes, aRes, rRes] = await Promise.all([
+      const [mRes, iRes, sRes, aRes, rRes, pRes] = await Promise.all([
         apiFetch<{ members: any[] }>('/api/admin/members'),
         apiFetch<{ invites: any[] }>('/api/admin/invites'),
         apiFetch<{ ledger: any[]; corrections: any[] }>('/api/admin/stars'),
         apiFetch<{ activities: any[] }>('/api/admin/activities'),
         apiFetch<{ reports: any[] }>('/api/admin/reports'),
+        apiFetch<{ notifications: any[]; activeRequests: any[] }>('/api/admin/password-resets'),
       ]);
       setMembers(mRes.members || []);
       setInvites(iRes.invites || []);
       setStarsData(sRes);
       setActivitiesList(aRes.activities || []);
       setReports(rRes.reports || []);
+      setRecoveryNotifs(pRes.notifications || []);
     } catch (err) {
       console.error(err);
     }
@@ -136,6 +144,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
     navigator.clipboard?.writeText(code);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
+  };
+
+  const handleGenerateRecoveryCode = async (userId: number) => {
+    const res = await apiFetch<{ code: string; alias: string; email: string }>(
+      `/api/admin/password-resets/${userId}`,
+      { method: 'POST' }
+    );
+    setGeneratedResetInfo(res);
+    await loadAll();
   };
 
   const handleCreateActivity = async (e: React.FormEvent) => {
@@ -337,6 +354,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
                       )}
                       <button
                         type="button"
+                        title="Generar código de recuperación de contraseña"
+                        onClick={() => handleGenerateRecoveryCode(m.id)}
+                        className="min-h-[34px] px-2.5 rounded-xl border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 text-xs font-medium inline-flex items-center gap-1"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Código
+                      </button>
+                      <button
+                        type="button"
                         title="Eliminar permanentemente"
                         onClick={() => setConfirmDeleteUser(m)}
                         className="min-h-[34px] px-2.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs inline-flex items-center gap-1"
@@ -350,68 +376,137 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
             </div>
           </div>
 
-          {/* Invites Card */}
-          <div className="lg:col-span-4 rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 space-y-4 shadow-sm">
-            <h2 className="text-base font-bold text-[#181528] dark:text-white flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-sky-500" />
-              Códigos de invitación
-            </h2>
-            <form onSubmit={handleCreateInvite} className="space-y-2.5">
-              <input
-                type="text"
-                value={inviteLabel}
-                onChange={(e) => setInviteLabel(e.target.value)}
-                placeholder="Etiqueta (ej. Nuevo ingreso)"
-                className="w-full min-h-[40px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3 text-xs"
-              />
-              <div className="flex gap-2">
+          {/* Invites & Password Recovery Column */}
+          <div className="lg:col-span-4 space-y-5">
+            <div className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 space-y-4 shadow-sm">
+              <h2 className="text-base font-bold text-[#181528] dark:text-white flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-sky-500" />
+                Códigos de invitación
+              </h2>
+              <form onSubmit={handleCreateInvite} className="space-y-2.5">
                 <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={inviteMaxUses}
-                  onChange={(e) => setInviteMaxUses(Number(e.target.value))}
-                  className="w-24 min-h-[40px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3 text-xs font-mono-num"
+                  type="text"
+                  value={inviteLabel}
+                  onChange={(e) => setInviteLabel(e.target.value)}
+                  placeholder="Etiqueta (ej. Nuevo ingreso)"
+                  className="w-full min-h-[40px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3 text-xs"
                 />
-                <button
-                  type="submit"
-                  className="flex-1 min-h-[40px] rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
-                >
-                  <Plus className="w-4 h-4" />
-                  Generar código
-                </button>
-              </div>
-            </form>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={inviteMaxUses}
+                    onChange={(e) => setInviteMaxUses(Number(e.target.value))}
+                    className="w-24 min-h-[40px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3 text-xs font-mono-num"
+                  />
+                  <button
+                    type="submit"
+                    className="flex-1 min-h-[40px] rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Generar código
+                  </button>
+                </div>
+              </form>
 
-            <div className="space-y-2 pt-2">
-              {invites.map((inv) => (
-                <div key={inv.id} className="rounded-2xl bg-[#FAF9FE] dark:bg-[#211D35] p-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-mono-num text-xs font-bold text-violet-700 dark:text-violet-300">
-                      {inv.code}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {inv.label} · {inv.usesCount}/{inv.maxUses} usos
-                    </p>
+              <div className="space-y-2 pt-2">
+                {invites.map((inv) => (
+                  <div key={inv.id} className="rounded-2xl bg-[#FAF9FE] dark:bg-[#211D35] p-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-mono-num text-xs font-bold text-violet-700 dark:text-violet-300">
+                        {inv.code}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {inv.label} · {inv.usesCount}/{inv.maxUses} usos
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyInvite(inv.code)}
+                        className="p-1.5 rounded-lg hover:bg-violet-100 dark:hover:bg-violet-900/40"
+                      >
+                        {copiedCode === inv.code ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleInvite(inv.id, !inv.isActive)}
+                        className="text-[11px] font-semibold text-slate-500 px-2"
+                      >
+                        {inv.isActive ? 'Desactivar' : 'Activar'}
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 space-y-3 shadow-sm">
+              <h2 className="text-base font-bold text-[#181528] dark:text-white flex items-center gap-2">
+                <Shield className="w-4 h-4 text-violet-600" />
+                Códigos de recuperación
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Aquí llegan los códigos solicitados por el equipo (y también a tu campana de notificaciones).
+              </p>
+
+              {generatedResetInfo && (
+                <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-3 space-y-1">
+                  <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200">
+                    Código para {generatedResetInfo.alias}
+                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-num text-base font-extrabold text-emerald-700 dark:text-emerald-300">
+                      {generatedResetInfo.code}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => handleCopyInvite(inv.code)}
-                      className="p-1.5 rounded-lg hover:bg-violet-100 dark:hover:bg-violet-900/40"
+                      onClick={() => handleCopyInvite(generatedResetInfo.code)}
+                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1"
                     >
-                      {copiedCode === inv.code ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleInvite(inv.id, !inv.isActive)}
-                      className="text-[11px] font-semibold text-slate-500 px-2"
-                    >
-                      {inv.isActive ? 'Desactivar' : 'Activar'}
+                      {copiedCode === generatedResetInfo.code ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      Copiar
                     </button>
                   </div>
                 </div>
-              ))}
+              )}
+
+              {recoveryNotifs.length === 0 ? (
+                <p className="text-xs text-slate-400 py-2">
+                  No hay solicitudes de recuperación recientes.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-60 overflow-y-auto">
+                  {recoveryNotifs.map((n) => {
+                    const match = String(n.body || '').match(/\b(\d{6})\b/);
+                    const code = match ? match[1] : null;
+                    return (
+                      <div key={n.id} className="rounded-2xl bg-[#FAF9FE] dark:bg-[#211D35] p-3 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-[#181528] dark:text-white truncate">
+                            {n.title}
+                          </p>
+                          {code && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyInvite(code)}
+                              className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-violet-100 dark:bg-violet-900/60 text-violet-700 dark:text-violet-200 font-mono-num text-xs font-bold"
+                            >
+                              {code}
+                              {copiedCode === code ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">{n.body}</p>
+                        <p className="text-[10px] text-slate-400">
+                          {new Date(n.createdAt).toLocaleString()}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

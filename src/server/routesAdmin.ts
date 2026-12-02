@@ -8,13 +8,14 @@ import {
   gameRooms,
   invites,
   notifications,
+  passwordResets,
   reports,
   starCorrections,
   starHistory,
   users,
 } from '../db/schema.ts';
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
-import { AuthRequest, requireAdmin } from './auth.ts';
+import { and, desc, eq, gt, gte, isNull, or, sql } from 'drizzle-orm';
+import { AuthRequest, hashToken, requireAdmin } from './auth.ts';
 import { createNotificationIfEnabled, recalculateUserStars } from './starEngine.ts';
 import { realtimeHub } from './realtimeHub.ts';
 
@@ -165,6 +166,98 @@ adminRouter.patch('/invites/:id', async (req: AuthRequest, res) => {
   } catch (err) {
     console.error('Toggle invite error:', err);
     return res.status(500).json({ error: 'Error actualizando la invitación.' });
+  }
+});
+
+// 2b. Password Recovery Codes for Admins
+adminRouter.get('/password-resets', async (req: AuthRequest, res) => {
+  try {
+    const admin = req.authUser!;
+    const recentNotifs = await db
+      .select()
+      .from(notifications)
+      .where(
+        and(
+          eq(notifications.userId, admin.id),
+          or(
+            eq(notifications.type, 'password_reset'),
+            sql`${notifications.title} LIKE 'Recuperación solicitada%'`
+          )
+        )
+      )
+      .orderBy(desc(notifications.createdAt))
+      .limit(15);
+
+    const activePending = await db
+      .select({
+        id: passwordResets.id,
+        userId: users.id,
+        alias: users.alias,
+        username: users.username,
+        email: users.email,
+        expiresAt: passwordResets.expiresAt,
+        createdAt: passwordResets.createdAt,
+      })
+      .from(passwordResets)
+      .innerJoin(users, eq(passwordResets.userId, users.id))
+      .where(and(isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, new Date())))
+      .orderBy(desc(passwordResets.createdAt))
+      .limit(15);
+
+    return res.json({
+      notifications: recentNotifs,
+      activeRequests: activePending,
+    });
+  } catch (err) {
+    console.error('Admin password resets error:', err);
+    return res.status(500).json({ error: 'Error cargando solicitudes de recuperación.' });
+  }
+});
+
+adminRouter.post('/password-resets/:userId', async (req: AuthRequest, res) => {
+  try {
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isInteger(targetUserId)) {
+      return res.status(400).json({ error: 'ID inválido.' });
+    }
+    const [target] = await db.select().from(users).where(eq(users.id, targetUserId));
+    if (!target) {
+      return res.status(404).json({ error: 'Integrante no encontrado.' });
+    }
+
+    const code = String(crypto.randomInt(100000, 999999));
+    const expiresAt = new Date(Date.now() + 20 * 60 * 1000);
+    await db.insert(passwordResets).values({
+      userId: target.id,
+      codeHash: hashToken(code),
+      expiresAt,
+    });
+
+    const [notif] = await db
+      .insert(notifications)
+      .values({
+        userId: req.authUser!.id,
+        type: 'password_reset',
+        title: `Recuperación generada (${target.alias})`,
+        body: `Código temporal para ${target.email} (@${target.username}): ${code} (expira en 20 min).`,
+        linkTarget: 'admin:members',
+      })
+      .returning();
+
+    if (notif) {
+      realtimeHub.sendToUser(req.authUser!.id, 'notification:new', { notification: notif });
+    }
+
+    return res.status(201).json({
+      code,
+      email: target.email,
+      username: target.username,
+      alias: target.alias,
+      expiresAt,
+    });
+  } catch (err) {
+    console.error('Generate recovery code error:', err);
+    return res.status(500).json({ error: 'No se pudo generar el código de recuperación.' });
   }
 });
 

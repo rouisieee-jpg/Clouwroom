@@ -26,6 +26,7 @@ import {
 } from './auth.ts';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { ensureInitialTeamData } from './seed.ts';
+import { realtimeHub } from './realtimeHub.ts';
 
 export const authRouter = Router();
 
@@ -71,13 +72,35 @@ authRouter.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
     }
 
-    const existing = await db
+    const [existingByEmail] = await db
+      .select({ id: users.id, passwordHash: users.passwordHash })
+      .from(users)
+      .where(eq(users.email, cleanEmail));
+
+    if (existingByEmail) {
+      if (!existingByEmail.passwordHash) {
+        return res.status(409).json({
+          code: 'GOOGLE_ACCOUNT_NEEDS_PASSWORD',
+          error:
+            'Tu correo ya está registrado con Google. Toca "Recuperar" para crear tu contraseña, o créala desde la web en Mi perfil → Editar perfil y ajustes.',
+        });
+      }
+      return res.status(409).json({
+        code: 'ACCOUNT_EXISTS',
+        error:
+          'Este correo ya tiene una cuenta en PLAYCLOUW. Cambia a la pestaña "Iniciar sesión" e ingresa con tu correo y contraseña.',
+      });
+    }
+
+    const [existingByUsername] = await db
       .select({ id: users.id })
       .from(users)
-      .where(or(eq(users.email, cleanEmail), eq(users.username, cleanUsername)));
+      .where(eq(users.username, cleanUsername));
 
-    if (existing.length > 0) {
-      return res.status(409).json({ error: 'Ese correo o nombre de usuario ya está registrado.' });
+    if (existingByUsername) {
+      return res.status(409).json({
+        error: 'Ese nombre de usuario ya está registrado. Elige otro o usa "Iniciar sesión".',
+      });
     }
 
     const isAdmin = await isInitialAdminCandidate(cleanEmail);
@@ -163,7 +186,7 @@ authRouter.post('/login', async (req, res) => {
   try {
     await ensureInitialTeamData();
     const { identifier, password } = req.body || {};
-    const cleanId = String(identifier || '').trim().toLowerCase();
+    const cleanId = String(identifier || '').trim().toLowerCase().replace(/^@+/, '');
     const rawPassword = String(password || '');
 
     if (!cleanId || !rawPassword) {
@@ -175,8 +198,16 @@ authRouter.post('/login', async (req, res) => {
       .from(users)
       .where(or(eq(users.email, cleanId), eq(users.username, cleanId)));
 
-    if (!userRow || !userRow.passwordHash) {
+    if (!userRow) {
       return res.status(401).json({ error: 'Credenciales incorrectas.' });
+    }
+
+    if (!userRow.passwordHash) {
+      return res.status(401).json({
+        code: 'GOOGLE_ACCOUNT_NEEDS_PASSWORD',
+        error:
+          'Esta cuenta se inició con Google y aún no tiene contraseña. Usa "Recuperar" para crear una contraseña o créala en la web desde Mi perfil → Ajustes.',
+      });
     }
 
     const valid = await verifyPassword(rawPassword, userRow.passwordHash);
@@ -417,21 +448,32 @@ authRouter.post('/password-reset/request', async (req, res) => {
         codeHash: hashToken(code),
         expiresAt: new Date(Date.now() + 20 * 60 * 1000),
       });
-      // Notify admins so the team admin can share the verification code securely with the teammate
-      const admins = await db.select({ id: users.id }).from(users).where(eq(users.role, 'admin'));
+      // Notify admins in real time & store recovery notice so admins can read and share the 6-digit code
+      const admins = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(or(eq(users.role, 'admin'), eq(users.role, 'moderator')));
+
       for (const adm of admins) {
-        await db.insert(notifications).values({
-          userId: adm.id,
-          type: 'new_activity',
-          title: `Recuperación solicitada (${target.alias})`,
-          body: `Código temporal de recuperación para @${target.username}: ${code} (expira en 20 min).`,
-          linkTarget: 'admin:members',
-        });
+        const [notif] = await db
+          .insert(notifications)
+          .values({
+            userId: adm.id,
+            type: 'password_reset',
+            title: `Recuperación solicitada (${target.alias})`,
+            body: `Código temporal para ${target.email} (@${target.username}): ${code} (expira en 20 min).`,
+            linkTarget: 'admin:members',
+          })
+          .returning();
+        if (notif) {
+          realtimeHub.sendToUser(adm.id, 'notification:new', { notification: notif });
+        }
       }
     }
     return res.json({
       ok: true,
-      message: 'Si tu correo está registrado, se generó un código de recuperación temporal. Solicítalo a administración para restablecer tu contraseña.',
+      message:
+        'Código de recuperación generado y enviado a las notificaciones y al Panel de administración. Pídelo a un administrador para completar el cambio.',
     });
   } catch (err) {
     console.error('Password reset request error:', err);
@@ -544,12 +586,17 @@ authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
         ...notificationPrefs,
       };
     }
-    if (typeof newPassword === 'string' && newPassword.length >= 6) {
+    let passwordUpdated = false;
+    if (typeof newPassword === 'string' && newPassword.length > 0) {
+      if (newPassword.length < 6) {
+        return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+      }
       updateValues.passwordHash = await hashPassword(newPassword);
+      passwordUpdated = true;
     }
 
     if (Object.keys(updateValues).length === 0) {
-      return res.json({ user: current });
+      return res.json({ user: current, passwordUpdated: false });
     }
 
     const [updated] = await db
@@ -558,7 +605,7 @@ authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
       .where(eq(users.id, current.id))
       .returning();
 
-    return res.json({ user: sanitizeUser(updated) });
+    return res.json({ user: sanitizeUser(updated), passwordUpdated });
   } catch (err) {
     console.error('Update profile error:', err);
     return res.status(500).json({ error: 'No se pudo actualizar tu perfil.' });

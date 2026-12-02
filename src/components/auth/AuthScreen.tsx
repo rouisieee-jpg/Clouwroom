@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { signInWithPopup } from 'firebase/auth';
 import {
+  AlertTriangle,
   Camera,
+  Eye,
+  EyeOff,
   KeyRound,
   LogOut,
   Mail,
@@ -51,9 +54,43 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState(() => getApiBaseUrl());
   const [serverCheckStatus, setServerCheckStatus] = useState<string | null>(null);
+  const [serverUnreachable, setServerUnreachable] = useState(false);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const health = await apiFetch<{ ok?: boolean }>('/api/health');
+        if (!cancelled && health?.ok) {
+          setServerUnreachable(false);
+          setServerCheckStatus(null);
+        } else if (!cancelled) {
+          setServerUnreachable(true);
+          setShowServerConfig(true);
+          setServerCheckStatus(
+            'El servidor configurado no respondió correctamente. Pega la URL pública de tu app desplegada (Deploy / Cloud Run) y pulsa "Guardar y probar".'
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setServerUnreachable(true);
+          setShowServerConfig(true);
+          setServerCheckStatus(
+            'No hay conexión con el servidor en esta URL (página no publicada o sin desplegar). Pega la URL pública de tu app desplegada (Deploy / Cloud Run) y pulsa "Guardar y probar".'
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -73,7 +110,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       const res = await apiFetch<{ user: User }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({ identifier: identifier.trim(), password }),
       });
       onAuthenticated(res.user);
     } catch (err: any) {
@@ -359,8 +396,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
 
           {error && (
-            <div className="mb-4 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-200">
-              {error}
+            <div className="mb-4 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-200 space-y-2">
+              <p>{error}</p>
+              {error.includes('Iniciar sesión') && mode === 'register' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIdentifier(email.trim() || username.trim());
+                    setMode('login');
+                    setError(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-semibold"
+                >
+                  <span>Ir a Iniciar sesión con estos datos</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {error.includes('Recuperar') && mode !== 'reset' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!email && identifier.includes('@')) setEmail(identifier.trim());
+                    setMode('reset');
+                    setResetStep('request');
+                    setError(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-semibold"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Crear contraseña en Recuperar</span>
+                </button>
+              )}
             </div>
           )}
           {infoMsg && (
@@ -380,22 +446,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="tu@correo.com o usuario"
+                  placeholder="ej. tu@correo.com o tu_usuario"
                   className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-4 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Puedes entrar con tu correo o con tu @usuario (con o sin @).
+                </p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                   Contraseña
                 </label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-4 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] pl-4 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label="Mostrar u ocultar contraseña"
+                    className="absolute right-2.5 top-2 text-slate-400 hover:text-violet-600 p-1.5"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <button
@@ -492,15 +571,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
                     Contraseña
                   </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Mínimo 6 caracteres"
-                    className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Mínimo 6 caracteres"
+                      className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] pl-3.5 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label="Mostrar u ocultar contraseña"
+                      className="absolute right-2 top-2 text-slate-400 hover:text-violet-600 p-1.5"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -613,15 +702,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
                       Nueva contraseña
                     </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Mínimo 6 caracteres"
-                      className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-4 text-sm"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Mínimo 6 caracteres"
+                        className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] pl-4 pr-11 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((v) => !v)}
+                        aria-label="Mostrar u ocultar nueva contraseña"
+                        className="absolute right-2.5 top-2 text-slate-400 hover:text-violet-600 p-1.5"
+                      >
+                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
                   <button
                     type="submit"
@@ -636,6 +735,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
           {isNativeApp() && (
             <div className="mt-5 pt-4 border-t border-violet-100 dark:border-violet-800/60">
+              {serverUnreachable && (
+                <div className="mb-3 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    La APK aún no conecta con el backend. Despliega la app (Deploy / Cloud Run) y pega aquí la URL pública.
+                  </span>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => setShowServerConfig((v) => !v)}
@@ -658,7 +765,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     className="w-full min-h-[40px] rounded-xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-[#181528] px-3 text-xs focus:outline-none focus:ring-2 focus:ring-violet-500"
                   />
                   {serverCheckStatus && (
-                    <p className="text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                    <p
+                      className={`text-[11px] font-medium ${
+                        serverUnreachable
+                          ? 'text-amber-700 dark:text-amber-300'
+                          : 'text-violet-700 dark:text-violet-300'
+                      }`}
+                    >
                       {serverCheckStatus}
                     </p>
                   )}
@@ -671,10 +784,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           const saved = setCustomApiBaseUrl(serverUrlInput);
                           setServerUrlInput(saved);
                           const health = await apiFetch<{ ok?: boolean; app?: string }>('/api/health');
-                          setServerCheckStatus(
-                            health?.ok ? 'Conexión exitosa con PLAYCLOUW.' : 'El servidor respondió sin confirmar PLAYCLOUW.'
-                          );
+                          if (health?.ok) {
+                            setServerUnreachable(false);
+                            setServerCheckStatus('Conexión exitosa con PLAYCLOUW.');
+                          } else {
+                            setServerUnreachable(true);
+                            setServerCheckStatus('El servidor respondió sin confirmar PLAYCLOUW.');
+                          }
                         } catch (err: any) {
+                          setServerUnreachable(true);
                           setServerCheckStatus(err.message || 'Sin respuesta del servidor.');
                         }
                       }}
