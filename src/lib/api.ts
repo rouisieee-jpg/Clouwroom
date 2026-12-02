@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 
 const DEFAULT_NATIVE_API_URL = 'https://ais-pre-gxk34tunywcrlozkeoamme-124887129372.us-east1.run.app';
 const NATIVE_SESSION_KEY = 'playclouw_native_session_v1';
+const CUSTOM_API_URL_KEY = 'playclouw_custom_api_url_v1';
 
 let inMemoryFirebaseToken: string | null = null;
 
@@ -21,9 +22,36 @@ export function isNativeApp(): boolean {
   }
 }
 
+export function setCustomApiBaseUrl(rawUrl: string): string {
+  const cleaned = rawUrl.trim().replace(/\/+$/, '');
+  if (!cleaned) {
+    localStorage.removeItem(CUSTOM_API_URL_KEY);
+    return getApiBaseUrl();
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error('Ingresa una URL válida que empiece con https://');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('La URL del servidor debe usar https:// o http://');
+  }
+  localStorage.setItem(CUSTOM_API_URL_KEY, parsed.origin);
+  return parsed.origin;
+}
+
 export function getApiBaseUrl(): string {
+  if (isNativeApp()) {
+    try {
+      const saved = localStorage.getItem(CUSTOM_API_URL_KEY)?.trim();
+      if (saved) return saved.replace(/\/+$/, '');
+    } catch {
+      // ignore storage errors
+    }
+  }
   const envUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
-  if (envUrl) return envUrl.replace(/\/$/, '');
+  if (envUrl) return envUrl.replace(/\/+$/, '');
   if (isNativeApp()) return DEFAULT_NATIVE_API_URL;
   return '';
 }
@@ -69,11 +97,20 @@ export async function apiFetch<T = any>(
   }
 
   const targetUrl = path.startsWith('http') ? path : `${baseUrl}${path}`;
-  const res = await fetch(targetUrl, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(targetUrl, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new Error(
+      isNativeApp()
+        ? 'No se pudo conectar con el servidor de PLAYCLOUW. Verifica que la app esté publicada/en línea o configura la URL del servidor abajo.'
+        : 'No se pudo conectar con el servidor. Revisa tu conexión a internet.'
+    );
+  }
 
   const contentType = res.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await res.json() : await res.text();

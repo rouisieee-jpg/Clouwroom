@@ -11,9 +11,17 @@ import {
   UserCheck,
   Clock,
   ArrowRight,
+  Server,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase';
-import { apiFetch, compressImageFile, isNativeApp, setFirebaseTokenInMemory } from '../../lib/api';
+import {
+  apiFetch,
+  compressImageFile,
+  getApiBaseUrl,
+  isNativeApp,
+  setCustomApiBaseUrl,
+  setFirebaseTokenInMemory,
+} from '../../lib/api';
 import { User } from '../../types';
 import { Avatar } from '../ui/Avatar';
 import { PWAInstallButton } from '../ui/PWAInstallButton';
@@ -43,6 +51,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [showServerConfig, setShowServerConfig] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(() => getApiBaseUrl());
+  const [serverCheckStatus, setServerCheckStatus] = useState<string | null>(null);
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -396,27 +407,34 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <ArrowRight className="w-4 h-4" />
               </button>
 
-              <div className="relative my-4 flex items-center justify-center">
-                <div className="w-full border-t border-violet-100 dark:border-violet-800/60" />
-                <span className="bg-white dark:bg-[#181528] px-3 text-xs text-slate-400 shrink-0">
-                  o entra con Google
-                </span>
-              </div>
+              {!isNativeApp() && (
+                <>
+                  <div className="relative my-4 flex items-center justify-center">
+                    <div className="w-full border-t border-violet-100 dark:border-violet-800/60" />
+                    <span className="bg-white dark:bg-[#181528] px-3 text-xs text-slate-400 shrink-0">
+                      o entra con Google
+                    </span>
+                  </div>
 
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleGoogleSignIn}
-                className="w-full min-h-[46px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-[#211D35] hover:bg-violet-50 dark:hover:bg-violet-950/60 text-sm font-semibold text-[#181528] dark:text-white transition-all flex items-center justify-center gap-2.5"
-              >
-                <UserCheck className="w-4 h-4 text-sky-500" />
-                <span>Continuar con Google</span>
-              </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleGoogleSignIn}
+                    className="w-full min-h-[46px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-[#211D35] hover:bg-violet-50 dark:hover:bg-violet-950/60 text-sm font-semibold text-[#181528] dark:text-white transition-all flex items-center justify-center gap-2.5"
+                  >
+                    <UserCheck className="w-4 h-4 text-sky-500" />
+                    <span>Continuar con Google</span>
+                  </button>
+                </>
+              )}
             </form>
           )}
 
           {mode === 'register' && (
             <form onSubmit={handleRegister} className="space-y-3.5">
+              <div className="rounded-2xl bg-violet-50/90 dark:bg-violet-950/50 border border-violet-200/80 dark:border-violet-800/70 px-3.5 py-2.5 text-xs text-violet-900 dark:text-violet-100 leading-relaxed">
+                <strong>¿Eres la administradora del equipo?</strong> Regístrate aquí con tu correo de administración dejando el código de invitación vacío; entrarás aprobada automáticamente y verás el <strong>Panel de administración</strong> dentro de <strong>Mi perfil</strong>.
+              </div>
               <div className="flex items-center gap-4">
                 <Avatar src={avatarUrl} alias={alias || username || 'PC'} size="lg" />
                 <label className="cursor-pointer inline-flex items-center gap-2 min-h-[40px] px-3.5 rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#211D35] text-xs font-medium text-violet-700 dark:text-violet-200 hover:bg-violet-50">
@@ -510,14 +528,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     : 'Solicitar acceso al equipo'}
               </button>
 
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleGoogleSignIn}
-                className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-[#211D35] text-xs font-semibold text-[#181528] dark:text-white hover:bg-violet-50 transition-all"
-              >
-                Registrarme usando Google (usa el código arriba si tienes uno)
-              </button>
+              {!isNativeApp() && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGoogleSignIn}
+                  className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-[#211D35] text-xs font-semibold text-[#181528] dark:text-white hover:bg-violet-50 transition-all"
+                >
+                  Registrarme usando Google (usa el código arriba si tienes uno)
+                </button>
+              )}
             </form>
           )}
 
@@ -611,6 +631,59 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     Actualizar contraseña
                   </button>
                 </form>
+              )}
+            </div>
+          )}
+          {isNativeApp() && (
+            <div className="mt-5 pt-4 border-t border-violet-100 dark:border-violet-800/60">
+              <button
+                type="button"
+                onClick={() => setShowServerConfig((v) => !v)}
+                className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-violet-700 dark:hover:text-violet-300"
+              >
+                <Server className="w-3.5 h-3.5" />
+                <span>{showServerConfig ? 'Ocultar configuración de servidor' : 'Configurar URL del servidor'}</span>
+              </button>
+
+              {showServerConfig && (
+                <div className="mt-3 space-y-2.5 rounded-2xl bg-[#FAF9FE] dark:bg-[#120F20] p-3 border border-violet-100 dark:border-violet-800/60">
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                    URL pública del backend PLAYCLOUW
+                  </label>
+                  <input
+                    type="url"
+                    value={serverUrlInput}
+                    onChange={(e) => setServerUrlInput(e.target.value)}
+                    placeholder="https://tu-servidor-playclouw..."
+                    className="w-full min-h-[40px] rounded-xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-[#181528] px-3 text-xs focus:outline-none focus:ring-2 focus:ring-violet-500"
+                  />
+                  {serverCheckStatus && (
+                    <p className="text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                      {serverCheckStatus}
+                    </p>
+                  )}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setServerCheckStatus('Probando...');
+                        try {
+                          const saved = setCustomApiBaseUrl(serverUrlInput);
+                          setServerUrlInput(saved);
+                          const health = await apiFetch<{ ok?: boolean; app?: string }>('/api/health');
+                          setServerCheckStatus(
+                            health?.ok ? 'Conexión exitosa con PLAYCLOUW.' : 'El servidor respondió sin confirmar PLAYCLOUW.'
+                          );
+                        } catch (err: any) {
+                          setServerCheckStatus(err.message || 'Sin respuesta del servidor.');
+                        }
+                      }}
+                      className="flex-1 min-h-[38px] rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold"
+                    >
+                      Guardar y probar
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
