@@ -19,12 +19,22 @@ async function startServer() {
     'https://localhost',
     'http://localhost',
     'capacitor://localhost',
+    'ionic://localhost',
     'http://localhost:3000',
     ...(process.env.APP_URL ? [process.env.APP_URL.replace(/\/$/, '')] : []),
   ]);
+  const isAllowedOrigin = (origin: string) => {
+    if (allowedOrigins.has(origin)) return true;
+    try {
+      const parsed = new URL(origin);
+      return parsed.hostname === 'localhost' && ['http:', 'https:', 'capacitor:', 'ionic:'].includes(parsed.protocol);
+    } catch {
+      return false;
+    }
+  };
   app.use('/api', (req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && allowedOrigins.has(origin)) {
+    if (origin && isAllowedOrigin(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');

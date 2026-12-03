@@ -13,6 +13,7 @@ import {
   Moon,
   ShieldAlert,
   Sun,
+  Trash2,
   UserX,
 } from 'lucide-react';
 import { apiFetch, compressImageFile } from '../../lib/api';
@@ -24,6 +25,7 @@ interface SettingsViewProps {
   currentUser: User;
   onUserUpdated: (user: User) => void;
   onLogout: () => void;
+  onAccountDeleted: () => void;
   onBack: () => void;
 }
 
@@ -43,6 +45,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   currentUser,
   onUserUpdated,
   onLogout,
+  onAccountDeleted,
   onBack,
 }) => {
   const [username, setUsername] = useState(currentUser.username);
@@ -74,6 +77,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileConfirmed, setProfileConfirmed] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const loadSafety = async () => {
     try {
@@ -196,6 +203,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleUnblock = async (blockedId: number) => {
     await apiFetch(`/api/safety/block/${blockedId}`, { method: 'DELETE' });
     await loadSafety();
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleteError(null);
+    if (deleteConfirmInput.trim().toUpperCase() !== 'ELIMINAR') {
+      setDeleteError('Escribe exactamente ELIMINAR para confirmar.');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await apiFetch<{ ok: boolean }>('/api/auth/account/me', {
+        method: 'DELETE',
+        body: JSON.stringify({ confirmText: deleteConfirmInput.trim().toUpperCase() }),
+      });
+      onAccountDeleted();
+    } catch (err: any) {
+      setDeleteError(err.message || 'No se pudo eliminar la cuenta.');
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   return (
@@ -537,6 +564,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <LogOut className="w-4 h-4" />
           <span>Cerrar sesión</span>
         </button>
+      </section>
+
+      {/* 7. Eliminar cuenta */}
+      <section className="rounded-3xl bg-white dark:bg-[#181528] border border-rose-200 dark:border-rose-900/60 p-5 md:p-6 space-y-3 shadow-sm">
+        <div className="flex items-start gap-3">
+          <Trash2 className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="text-sm font-bold text-rose-700 dark:text-rose-300">
+              Eliminar mi cuenta
+            </h2>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Borra tu perfil actual y regresa al inicio de sesión para crear una cuenta nueva desde cero cuando quieras, incluso usando el mismo Gmail.
+            </p>
+          </div>
+        </div>
+
+        {!showDeleteConfirm ? (
+          <button
+            type="button"
+            onClick={() => {
+              setShowDeleteConfirm(true);
+              setDeleteConfirmInput('');
+              setDeleteError(null);
+            }}
+            className="w-full min-h-[44px] rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950 text-sm font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Eliminar cuenta y empezar de nuevo</span>
+          </button>
+        ) : (
+          <div className="rounded-2xl bg-rose-50/70 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-4 space-y-3">
+            <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
+              Esta acción eliminará tu cuenta actual (<strong>@{currentUser.username}</strong>) y liberará tu correo para volver a registrarte. Escribe <strong>ELIMINAR</strong> para confirmar:
+            </p>
+            <input
+              type="text"
+              value={deleteConfirmInput}
+              onChange={(e) => setDeleteConfirmInput(e.target.value)}
+              placeholder="Escribe ELIMINAR"
+              className="w-full min-h-[42px] rounded-xl border border-rose-300 dark:border-rose-700 bg-white dark:bg-[#120F20] px-3.5 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
+            {deleteError && (
+              <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">{deleteError}</p>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setShowDeleteConfirm(false)}
+                className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#181528] text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={handleDeleteAccount}
+                className="flex-1 min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {deletingAccount ? 'Eliminando...' : 'Sí, eliminar mi cuenta'}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

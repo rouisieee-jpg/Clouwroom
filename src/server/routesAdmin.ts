@@ -10,6 +10,7 @@ import {
   notifications,
   passwordResets,
   reports,
+  sessions,
   starCorrections,
   starHistory,
   users,
@@ -103,11 +104,30 @@ adminRouter.delete('/members/:id', async (req: AuthRequest, res) => {
   try {
     const targetId = Number(req.params.id);
     const admin = req.authUser!;
-    if (targetId === admin.id) {
-      return res.status(400).json({ error: 'No puedes eliminar tu propia cuenta administradora.' });
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      return res.status(400).json({ error: 'ID de integrante inválido.' });
     }
+    if (targetId === admin.id) {
+      return res.status(400).json({ error: 'No puedes eliminar tu propia cuenta administradora desde aquí.' });
+    }
+
+    const [target] = await db
+      .select({ id: users.id, alias: users.alias, username: users.username, email: users.email })
+      .from(users)
+      .where(eq(users.id, targetId));
+
+    if (!target) {
+      return res.status(404).json({ error: 'Integrante no encontrado.' });
+    }
+
+    await db.delete(sessions).where(eq(sessions.userId, targetId));
     await db.delete(users).where(eq(users.id, targetId));
-    return res.json({ ok: true });
+
+    return res.json({
+      ok: true,
+      deletedId: targetId,
+      message: `La cuenta de ${target.alias} (@${target.username}) fue eliminada permanentemente.`,
+    });
   } catch (err) {
     console.error('Admin delete member error:', err);
     return res.status(500).json({ error: 'Error eliminando permanentemente la cuenta.' });

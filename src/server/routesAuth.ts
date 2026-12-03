@@ -611,3 +611,27 @@ authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
     return res.status(500).json({ error: 'No se pudo actualizar tu perfil.' });
   }
 });
+
+authRouter.delete('/account/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const current = req.authUser!;
+    const confirmText = String(req.body?.confirmText || '').trim().toUpperCase();
+    if (confirmText !== 'ELIMINAR') {
+      return res.status(400).json({
+        error: 'Escribe ELIMINAR para confirmar la eliminación definitiva de tu cuenta.',
+      });
+    }
+
+    await db.delete(sessions).where(eq(sessions.userId, current.id));
+    await db.delete(users).where(eq(users.id, current.id));
+
+    clearSessionCookie(res);
+    return res.json({
+      ok: true,
+      message: 'Tu cuenta fue eliminada. Ya puedes crear una nueva incluso con el mismo correo.',
+    });
+  } catch (err) {
+    console.error('Delete account error:', err);
+    return res.status(500).json({ error: 'No se pudo eliminar tu cuenta. Intenta nuevamente.' });
+  }
+});

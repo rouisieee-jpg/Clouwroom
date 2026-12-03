@@ -18,7 +18,12 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from './lib/firebase';
-import { apiFetch, flushOfflineQueue, setFirebaseTokenInMemory } from './lib/api';
+import {
+  apiFetch,
+  clearNativeSessionToken,
+  flushOfflineQueue,
+  setFirebaseTokenInMemory,
+} from './lib/api';
 import { realtimeClient } from './lib/realtime';
 import { GAME_CATALOG } from './data/gameCatalog';
 import { AppTab, NotificationItem, SubView, User } from './types';
@@ -45,6 +50,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [subView, setSubView] = useState<SubView>(null);
   const [preselectGameKey, setPreselectGameKey] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   // Notifications drawer state
   const [notifOpen, setNotifOpen] = useState(false);
@@ -214,8 +220,29 @@ export default function App() {
     } catch {
       // ignore
     }
+    clearNativeSessionToken();
     setFirebaseTokenInMemory(null);
     realtimeClient.disconnect();
+    setAuthNotice(null);
+    setUser(null);
+    setSubView(null);
+    setActiveTab('home');
+    setNotifications([]);
+    setUnreadCount(0);
+  };
+
+  const handleAccountDeleted = async () => {
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore
+    }
+    clearNativeSessionToken();
+    setFirebaseTokenInMemory(null);
+    realtimeClient.disconnect();
+    setAuthNotice(
+      'Tu cuenta fue eliminada. Ya puedes volver a iniciar sesión o crear una cuenta nueva, incluso con el mismo Gmail.'
+    );
     setUser(null);
     setSubView(null);
     setActiveTab('home');
@@ -310,7 +337,9 @@ export default function App() {
     return (
       <AuthScreen
         pendingUser={user && user.status === 'pending' ? user : null}
+        initialNotice={authNotice}
         onAuthenticated={(authedUser) => {
+          setAuthNotice(null);
           setUser(authedUser);
           refreshMe();
         }}
@@ -399,6 +428,7 @@ export default function App() {
               currentUser={user}
               onUserUpdated={(updated) => setUser(updated)}
               onLogout={handleLogout}
+              onAccountDeleted={handleAccountDeleted}
               onBack={() => setSubView(null)}
             />
           );

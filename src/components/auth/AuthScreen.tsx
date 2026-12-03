@@ -31,12 +31,14 @@ import { PWAInstallButton } from '../ui/PWAInstallButton';
 
 interface AuthScreenProps {
   pendingUser: User | null;
+  initialNotice?: string | null;
   onAuthenticated: (user: User) => void;
   onLogout: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   pendingUser,
+  initialNotice,
   onAuthenticated,
   onLogout,
 }) => {
@@ -53,13 +55,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(initialNotice || null);
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState(() => getApiBaseUrl());
   const [serverCheckStatus, setServerCheckStatus] = useState<string | null>(null);
   const [serverUnreachable, setServerUnreachable] = useState(false);
+
+  useEffect(() => {
+    if (initialNotice) {
+      setInfoMsg(initialNotice);
+    }
+  }, [initialNotice]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -114,7 +122,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       });
       onAuthenticated(res.user);
     } catch (err: any) {
-      setError(err.message || 'No se pudo iniciar sesión.');
+      const msg = err.message || 'No se pudo iniciar sesión.';
+      setError(msg);
+      if (isNativeApp() && /404|servidor|conectar|URL/i.test(msg)) {
+        setServerUnreachable(true);
+        setShowServerConfig(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -138,7 +151,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       });
       onAuthenticated(res.user);
     } catch (err: any) {
-      setError(err.message || 'No se pudo completar el registro.');
+      const msg = err.message || 'No se pudo completar el registro.';
+      setError(msg);
+      if (isNativeApp() && /404|servidor|conectar|URL/i.test(msg)) {
+        setServerUnreachable(true);
+        setShowServerConfig(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -425,6 +443,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 >
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>Crear contraseña en Recuperar</span>
+                </button>
+              )}
+              {isNativeApp() && /404|servidor|conectar|URL/i.test(error) && (
+                <button
+                  type="button"
+                  onClick={() => setShowServerConfig(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>Configurar URL del servidor abajo</span>
                 </button>
               )}
             </div>

@@ -68,6 +68,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
   } | null>(null);
 
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<any>(null);
+  const [deletingMember, setDeletingMember] = useState(false);
+  const [memberFilter, setMemberFilter] = useState<'all' | 'inactive' | 'archived'>('all');
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberFeedback, setMemberFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadAll = async () => {
     try {
@@ -108,19 +112,38 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
   }, [period, modeFilter]);
 
   const handleUpdateMember = async (id: number, patch: { status?: string; role?: string }) => {
-    await apiFetch(`/api/admin/members/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    await loadAll();
-    await loadAnalytics();
+    setMemberFeedback(null);
+    try {
+      await apiFetch(`/api/admin/members/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      await loadAll();
+      await loadAnalytics();
+    } catch (err: any) {
+      setMemberFeedback({ type: 'err', text: err.message || 'No se pudo actualizar la cuenta.' });
+    }
   };
 
   const handlePermanentDelete = async (id: number) => {
-    await apiFetch(`/api/admin/members/${id}`, { method: 'DELETE' });
-    setConfirmDeleteUser(null);
-    await loadAll();
-    await loadAnalytics();
+    setMemberFeedback(null);
+    setDeletingMember(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; message?: string }>(`/api/admin/members/${id}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteUser(null);
+      setMemberFeedback({
+        type: 'ok',
+        text: res.message || 'Cuenta eliminada permanentemente.',
+      });
+      await loadAll();
+      await loadAnalytics();
+    } catch (err: any) {
+      setMemberFeedback({ type: 'err', text: err.message || 'No se pudo eliminar la cuenta.' });
+    } finally {
+      setDeletingMember(false);
+    }
   };
 
   const handleCreateInvite = async (e: React.FormEvent) => {
@@ -281,98 +304,177 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
       {tab === 'members' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-8 rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 overflow-hidden shadow-sm">
-            <div className="px-5 py-4 border-b border-violet-100 dark:border-violet-900/50 flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#181528] dark:text-white flex items-center gap-2">
-                <Users className="w-4 h-4 text-violet-600" />
-                Integrantes del equipo
-              </h2>
+            <div className="px-5 py-4 border-b border-violet-100 dark:border-violet-900/50 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-[#181528] dark:text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-violet-600" />
+                  Integrantes del equipo
+                </h2>
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F3F0FF] dark:bg-[#211D35]">
+                  {[
+                    { id: 'all', label: 'Todos' },
+                    { id: 'inactive', label: 'Sin uso (+14d)' },
+                    { id: 'archived', label: 'Archivadas' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setMemberFilter(f.id as any)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                        memberFilter === f.id
+                          ? 'bg-white dark:bg-[#181528] text-violet-700 dark:text-violet-200 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                type="search"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                placeholder="Buscar por nombre, @usuario o correo..."
+                className="w-full min-h-[38px] rounded-xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3 text-xs focus:outline-none focus:ring-2 focus:ring-violet-500"
+              />
+              {memberFeedback && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                    memberFeedback.type === 'ok'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200'
+                  }`}
+                >
+                  {memberFeedback.text}
+                </div>
+              )}
             </div>
             <div className="divide-y divide-violet-100 dark:divide-violet-900/40">
-              {members.map((m) => (
-                <div key={m.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Avatar src={m.avatarUrl} alias={m.alias} size="md" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#181528] dark:text-white truncate">
-                        {m.alias} <span className="text-xs font-normal text-slate-500">(@{m.username})</span>
-                      </p>
-                      <p className="text-xs text-slate-500 truncate">
-                        {m.email} · {m.starsCount} ★ · Estado: <strong>{m.status}</strong> · Rol: <strong>{m.role}</strong>
-                      </p>
-                    </div>
-                  </div>
+              {(() => {
+                const nowMs = Date.now();
+                const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+                const q = memberSearch.trim().toLowerCase();
+                const filteredMembers = members.filter((m) => {
+                  if (memberFilter === 'archived' && m.status !== 'archived') return false;
+                  if (memberFilter === 'inactive') {
+                    const lastMs = m.lastActiveAt ? new Date(m.lastActiveAt).getTime() : 0;
+                    if (nowMs - lastMs < fourteenDaysMs && m.status !== 'archived' && m.status !== 'suspended') {
+                      return false;
+                    }
+                  }
+                  if (q) {
+                    const hay = `${m.alias || ''} ${m.username || ''} ${m.email || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                });
 
-                  {m.id !== currentUser.id && (
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {m.status === 'pending' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateMember(m.id, { status: 'approved' })}
-                          className="min-h-[34px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          Aprobar
-                        </button>
-                      )}
-                      {m.status === 'approved' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateMember(m.id, { status: 'suspended' })}
-                          className="min-h-[34px] px-2.5 rounded-xl border border-amber-300 text-amber-700 dark:text-amber-300 text-xs font-medium"
-                        >
-                          Suspender
-                        </button>
-                      )}
-                      {m.status === 'suspended' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateMember(m.id, { status: 'approved' })}
-                          className="min-h-[34px] px-2.5 rounded-xl bg-sky-600 text-white text-xs font-medium"
-                        >
-                          Reactivar
-                        </button>
-                      )}
-                      <select
-                        value={m.role}
-                        onChange={(e) => handleUpdateMember(m.id, { role: e.target.value })}
-                        className="min-h-[34px] px-2 rounded-xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] text-xs"
-                      >
-                        <option value="member">Integrante</option>
-                        <option value="moderator">Moderador</option>
-                        <option value="admin">Admin</option>
-                      </select>
-                      {m.status !== 'archived' && (
-                        <button
-                          type="button"
-                          title="Archivar cuenta (conserva historial histórico)"
-                          onClick={() => handleUpdateMember(m.id, { status: 'archived' })}
-                          className="min-h-[34px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs inline-flex items-center gap-1"
-                        >
-                          <Archive className="w-3.5 h-3.5" />
-                          Archivar
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        title="Generar código de recuperación de contraseña"
-                        onClick={() => handleGenerateRecoveryCode(m.id)}
-                        className="min-h-[34px] px-2.5 rounded-xl border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 text-xs font-medium inline-flex items-center gap-1"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        Código
-                      </button>
-                      <button
-                        type="button"
-                        title="Eliminar permanentemente"
-                        onClick={() => setConfirmDeleteUser(m)}
-                        className="min-h-[34px] px-2.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs inline-flex items-center gap-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                if (filteredMembers.length === 0) {
+                  return (
+                    <p className="p-6 text-center text-xs text-slate-500">
+                      No hay cuentas que coincidan con este filtro.
+                    </p>
+                  );
+                }
+
+                return filteredMembers.map((m) => (
+                  <div key={m.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar src={m.avatarUrl} alias={m.alias} size="md" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#181528] dark:text-white truncate">
+                          {m.alias} <span className="text-xs font-normal text-slate-500">(@{m.username})</span>
+                        </p>
+                        <p className="text-xs text-slate-500 truncate">
+                          {m.email} · {m.starsCount} ★ · Estado: <strong>{m.status}</strong> · Rol: <strong>{m.role}</strong>
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Última actividad:{' '}
+                          {m.lastActiveAt
+                            ? new Date(m.lastActiveAt).toLocaleDateString('es-ES', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })
+                            : 'Sin registro'}
+                        </p>
+                      </div>
                     </div>
-                  )}
-                </div>
-              ))}
+
+                    {m.id !== currentUser.id && (
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {m.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateMember(m.id, { status: 'approved' })}
+                            className="min-h-[34px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            Aprobar
+                          </button>
+                        )}
+                        {m.status === 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateMember(m.id, { status: 'suspended' })}
+                            className="min-h-[34px] px-2.5 rounded-xl border border-amber-300 text-amber-700 dark:text-amber-300 text-xs font-medium"
+                          >
+                            Suspender
+                          </button>
+                        )}
+                        {m.status === 'suspended' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateMember(m.id, { status: 'approved' })}
+                            className="min-h-[34px] px-2.5 rounded-xl bg-sky-600 text-white text-xs font-medium"
+                          >
+                            Reactivar
+                          </button>
+                        )}
+                        <select
+                          value={m.role}
+                          onChange={(e) => handleUpdateMember(m.id, { role: e.target.value })}
+                          className="min-h-[34px] px-2 rounded-xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] text-xs"
+                        >
+                          <option value="member">Integrante</option>
+                          <option value="moderator">Moderador</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                        {m.status !== 'archived' && (
+                          <button
+                            type="button"
+                            title="Archivar cuenta (conserva historial histórico)"
+                            onClick={() => handleUpdateMember(m.id, { status: 'archived' })}
+                            className="min-h-[34px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs inline-flex items-center gap-1"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            Archivar
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="Generar código de recuperación de contraseña"
+                          onClick={() => handleGenerateRecoveryCode(m.id)}
+                          className="min-h-[34px] px-2.5 rounded-xl border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 text-xs font-medium inline-flex items-center gap-1"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          Código
+                        </button>
+                        <button
+                          type="button"
+                          title="Eliminar cuenta permanentemente"
+                          onClick={() => setConfirmDeleteUser(m)}
+                          className="min-h-[34px] px-2.5 rounded-xl border border-rose-200 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ));
+              })()}
             </div>
           </div>
 
@@ -944,23 +1046,25 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
             <h3 className="text-lg font-bold text-[#181528] dark:text-white">
               Eliminar cuenta permanentemente
             </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Se eliminarán los datos personales de <strong>{confirmDeleteUser.alias}</strong>. Las estrellas y estadísticas del resto del equipo permanecerán intactas. Esta acción es irreversible.
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Se eliminará por completo la cuenta de <strong>{confirmDeleteUser.alias}</strong> (<strong>@{confirmDeleteUser.username}</strong> · {confirmDeleteUser.email}), liberando ese correo. Las estrellas y estadísticas del resto del equipo permanecerán intactas. Esta acción es irreversible.
             </p>
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={deletingMember}
                 onClick={() => setConfirmDeleteUser(null)}
-                className="flex-1 min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 text-xs font-semibold"
+                className="flex-1 min-h-[42px] rounded-2xl border border-violet-200 dark:border-violet-800 text-xs font-semibold disabled:opacity-60"
               >
                 Cancelar
               </button>
               <button
                 type="button"
+                disabled={deletingMember}
                 onClick={() => handlePermanentDelete(confirmDeleteUser.id)}
-                className="flex-1 min-h-[42px] rounded-2xl bg-rose-600 text-white text-xs font-semibold"
+                className="flex-1 min-h-[42px] rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
               >
-                Confirmar eliminación
+                {deletingMember ? 'Eliminando...' : 'Confirmar eliminación'}
               </button>
             </div>
           </div>

@@ -113,9 +113,10 @@ export async function apiFetch<T = any>(
   }
 
   const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : await res.text();
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await res.json() : await res.text();
 
-  if (path === '/api/auth/logout') {
+  if (path === '/api/auth/logout' || path === '/api/auth/account/me') {
     clearNativeSessionToken();
   }
 
@@ -123,11 +124,26 @@ export async function apiFetch<T = any>(
     if (res.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/register') {
       clearNativeSessionToken();
     }
+    if (!isJson && (res.status === 404 || res.status >= 500)) {
+      throw new Error(
+        isNativeApp()
+          ? `El servidor (${baseUrl || 'sin URL'}) devolvió Error ${res.status}. Asegúrate de publicar/desplegar la app con Deploy y pegar esa URL pública en "Configurar URL del servidor".`
+          : `El servidor devolvió Error ${res.status}.`
+      );
+    }
     const errMsg =
       typeof data === 'object' && data !== null && 'error' in data
         ? String((data as { error: string }).error)
         : `Error ${res.status}`;
     throw new Error(errMsg);
+  }
+
+  if (!isJson) {
+    throw new Error(
+      isNativeApp()
+        ? 'La URL configurada devolvió una página web en lugar de la API de PLAYCLOUW (posible URL de desarrollo privada). Usa la URL pública generada al pulsar Deploy.'
+        : 'Respuesta inesperada del servidor.'
+    );
   }
 
   if (
