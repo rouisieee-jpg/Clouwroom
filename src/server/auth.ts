@@ -19,6 +19,7 @@ export interface AuthUser {
   bio: string | null;
   role: string;
   status: string;
+  hasPassword: boolean;
   starsCount: number;
   level: number;
   xp: number;
@@ -168,6 +169,7 @@ export function sanitizeUser(row: typeof users.$inferSelect): AuthUser {
     bio: row.bio,
     role: row.role,
     status: row.status,
+    hasPassword: Boolean(row.passwordHash),
     starsCount: row.starsCount,
     level: row.level,
     xp: row.xp,

@@ -20,6 +20,7 @@ export interface User {
   bio: string | null;
   role: 'admin' | 'moderator' | 'member';
   status: 'pending' | 'approved' | 'suspended' | 'archived';
+  hasPassword?: boolean;
   starsCount: number;
   level: number;
   xp: number;

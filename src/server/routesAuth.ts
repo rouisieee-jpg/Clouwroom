@@ -30,6 +30,22 @@ import { realtimeHub } from './realtimeHub.ts';
 
 export const authRouter = Router();
 
+const deviceLinkAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkDeviceLinkRateLimit(key: string): boolean {
+  const now = Date.now();
+  const entry = deviceLinkAttempts.get(key);
+  if (!entry || entry.resetAt <= now) {
+    deviceLinkAttempts.set(key, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 8) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
 function validateSafeImageUrl(url: unknown): string | null {
   if (typeof url !== 'string' || !url.trim()) return null;
   const trimmed = url.trim();
@@ -623,10 +639,145 @@ authRouter.patch('/profile/me', requireAuth, async (req: AuthRequest, res) => {
       .where(eq(users.id, current.id))
       .returning();
 
-    return res.json({ user: sanitizeUser(updated), passwordUpdated });
+    const sanitized = sanitizeUser(updated);
+    realtimeHub.sendToUser(current.id, 'profile:updated', { user: sanitized });
+    return res.json({ user: sanitized, passwordUpdated });
   } catch (err) {
     console.error('Update profile error:', err);
     return res.status(500).json({ error: 'No se pudo actualizar tu perfil.' });
+  }
+});
+
+// Multi-device session visibility & simultaneous Web + APK linking
+authRouter.get('/sessions', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const current = req.authUser!;
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const headerToken = typeof req.headers['x-session-token'] === 'string' ? req.headers['x-session-token'].trim() : '';
+    const currentRaw = cookies[SESSION_COOKIE_NAME] || headerToken;
+    const currentHash = currentRaw ? hashToken(currentRaw) : null;
+
+    const rows = await db
+      .select({
+        id: sessions.id,
+        tokenHash: sessions.tokenHash,
+        createdAt: sessions.createdAt,
+        expiresAt: sessions.expiresAt,
+      })
+      .from(sessions)
+      .where(and(eq(sessions.userId, current.id), gt(sessions.expiresAt, new Date())))
+      .orderBy(desc(sessions.createdAt));
+
+    return res.json({
+      activeCount: rows.length,
+      sessions: rows.map((r) => ({
+        id: r.id,
+        isCurrent: Boolean(currentHash && r.tokenHash === currentHash),
+        createdAt: r.createdAt,
+        expiresAt: r.expiresAt,
+      })),
+    });
+  } catch (err) {
+    console.error('List sessions error:', err);
+    return res.status(500).json({ error: 'No se pudieron consultar tus sesiones activas.' });
+  }
+});
+
+authRouter.post('/device-link/create', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const current = req.authUser!;
+    const code = String(crypto.randomInt(100000, 1000000));
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await db.insert(passwordResets).values({
+      userId: current.id,
+      codeHash: hashToken(`link:${code}`),
+      expiresAt,
+    });
+
+    return res.json({
+      code,
+      email: current.email,
+      expiresInMinutes: 10,
+    });
+  } catch (err) {
+    console.error('Device link create error:', err);
+    return res.status(500).json({ error: 'No se pudo generar el código de vinculación.' });
+  }
+});
+
+authRouter.post('/device-link/exchange', async (req, res) => {
+  try {
+    await ensureInitialTeamData();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+
+    if (!email || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Ingresa tu correo y el código de 6 dígitos.' });
+    }
+
+    const rateKey = `${req.ip || 'unknown'}:${email}`;
+    if (!checkDeviceLinkRateLimit(rateKey)) {
+      return res.status(429).json({
+        error: 'Demasiados intentos seguidos. Espera unos minutos o genera un código nuevo.',
+      });
+    }
+
+    const [target] = await db.select().from(users).where(eq(users.email, email));
+    if (!target) {
+      return res.status(401).json({ error: 'Código inválido o expirado.' });
+    }
+
+    if (target.status === 'suspended') {
+      return res.status(403).json({ error: 'Tu cuenta fue suspendida por administración.' });
+    }
+    if (target.status === 'archived') {
+      return res.status(403).json({ error: 'Esta cuenta fue archivada.' });
+    }
+
+    const [linkRow] = await db
+      .select()
+      .from(passwordResets)
+      .where(
+        and(
+          eq(passwordResets.userId, target.id),
+          eq(passwordResets.codeHash, hashToken(`link:${code}`)),
+          isNull(passwordResets.usedAt),
+          gt(passwordResets.expiresAt, new Date())
+        )
+      )
+      .orderBy(desc(passwordResets.createdAt));
+
+    if (!linkRow) {
+      return res.status(401).json({ error: 'Código de vinculación inválido o expirado.' });
+    }
+
+    const consumed = await db
+      .update(passwordResets)
+      .set({ usedAt: new Date() })
+      .where(and(eq(passwordResets.id, linkRow.id), isNull(passwordResets.usedAt)))
+      .returning({ id: passwordResets.id });
+
+    if (consumed.length === 0) {
+      return res.status(401).json({ error: 'Este código ya fue utilizado. Genera uno nuevo.' });
+    }
+
+    await db.update(users).set({ lastActiveAt: new Date() }).where(eq(users.id, target.id));
+    if (target.status === 'approved') {
+      await ensureUserInDefaultChats(target.id);
+    }
+
+    const rawToken = await createSessionCookie(target.id, res);
+    const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
+
+    return res.json({
+      user: sanitizeUser(target),
+      pendingApproval: target.status !== 'approved',
+      ...(isCapacitor ? { sessionToken: rawToken } : {}),
+    });
+  } catch (err) {
+    console.error('Device link exchange error:', err);
+    return res.status(500).json({ error: 'No se pudo vincular este dispositivo.' });
   }
 });
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onIdTokenChanged, signOut } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
@@ -89,7 +89,7 @@ export default function App() {
   // Bootstrap persistent session (cookie + Firebase Auth sync)
   useEffect(() => {
     let active = true;
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+    const unsubscribe = onIdTokenChanged(auth, async (fbUser) => {
       try {
         if (fbUser) {
           const token = await fbUser.getIdToken();
@@ -131,6 +131,8 @@ export default function App() {
         }
       } else if (msg.event === 'star:awarded') {
         refreshMe();
+      } else if (msg.event === 'profile:updated' && msg.payload?.user) {
+        setUser(msg.payload.user);
       }
     });
 

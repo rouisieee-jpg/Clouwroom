@@ -5,13 +5,16 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Copy,
   Eye,
   EyeOff,
   HelpCircle,
+  Link2,
   Lock,
   LogOut,
   Moon,
   ShieldAlert,
+  Smartphone,
   Sun,
   Trash2,
   UserX,
@@ -81,15 +84,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [activeSessionsCount, setActiveSessionsCount] = useState<number>(1);
+  const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [generatingPairing, setGeneratingPairing] = useState(false);
+  const [copiedPairing, setCopiedPairing] = useState(false);
 
   const loadSafety = async () => {
     try {
-      const [bRes, rRes] = await Promise.all([
+      const [bRes, rRes, sRes] = await Promise.all([
         apiFetch<{ blocks: any[] }>('/api/safety/blocks'),
         apiFetch<{ reports: any[] }>('/api/safety/reports/mine'),
+        apiFetch<{ activeCount: number }>('/api/auth/sessions'),
       ]);
       setBlocks(bRes.blocks || []);
       setMyReports(rRes.reports || []);
+      if (typeof sRes.activeCount === 'number') {
+        setActiveSessionsCount(sRes.activeCount);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -98,6 +109,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     loadSafety();
   }, []);
+
+  const handleGeneratePairingCode = async () => {
+    setErrorMsg(null);
+    setGeneratingPairing(true);
+    try {
+      const res = await apiFetch<{ code: string }>('/api/auth/device-link/create', {
+        method: 'POST',
+      });
+      setPairingCode(res.code);
+      setCopiedPairing(false);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'No se pudo generar el código.');
+    } finally {
+      setGeneratingPairing(false);
+    }
+  };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -447,6 +474,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="w-5 h-5 accent-violet-600"
           />
         </label>
+        {currentUser.hasPassword === false && (
+          <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 p-3.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+            Iniciaste sesión con Google y tu cuenta aún no tiene contraseña para entrar desde el APK. Crea una aquí abajo o usa el código rápido de vinculación para mantener <strong>Web y APK abiertas al mismo tiempo</strong>.
+          </div>
+        )}
         <div className="space-y-2.5">
           <label className="block text-xs font-medium text-slate-500">
             Crear o cambiar contraseña (mínimo 6 caracteres)
@@ -497,6 +529,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Check className="w-4 h-4" />
           <span>Guardar cambios de configuración</span>
         </button>
+
+        {/* Simultaneous Web + APK Session Pairing */}
+        <div className="pt-4 border-t border-violet-100 dark:border-violet-900/50 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-violet-600 dark:text-violet-300" />
+              <h3 className="text-sm font-bold text-[#181528] dark:text-white">
+                Sesión simultánea Web y APK
+              </h3>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              {activeSessionsCount} {activeSessionsCount === 1 ? 'sesión activa' : 'sesiones activas'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            Puedes usar la página web y el APK con tu misma cuenta al mismo tiempo sin que una cierre la otra. Para abrir el APK al instante sin cambiar tu clave, genera un código temporal aquí y ponlo en <strong>Entrar → Vincular con código</strong>.
+          </p>
+
+          {pairingCode && (
+            <div className="rounded-2xl bg-[#F3F0FF] dark:bg-[#211D35] border border-violet-200 dark:border-violet-700 p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-300">
+                  Código para <strong>{currentUser.email}</strong> (expira en 10 min):
+                </p>
+                <p className="text-xl font-extrabold font-mono-num tracking-widest text-violet-700 dark:text-violet-200">
+                  {pairingCode}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(pairingCode);
+                  setCopiedPairing(true);
+                  setTimeout(() => setCopiedPairing(false), 2000);
+                }}
+                className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#181528] border border-violet-200 dark:border-violet-700 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                {copiedPairing ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedPairing ? 'Copiado' : 'Copiar'}</span>
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={generatingPairing}
+            onClick={handleGeneratePairingCode}
+            className="w-full min-h-[42px] rounded-2xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-900 dark:text-sky-100 text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <Link2 className="w-4 h-4 text-sky-600 dark:text-sky-300" />
+            <span>{generatingPairing ? 'Generando...' : pairingCode ? 'Generar otro código para APK' : 'Generar código rápido para APK'}</span>
+          </button>
+        </div>
       </section>
 
       {/* 5. Usuarios bloqueados y Reportes */}

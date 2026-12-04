@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   LogOut,
   Mail,
   ShieldCheck,
@@ -62,6 +63,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [serverUrlInput, setServerUrlInput] = useState(() => getApiBaseUrl());
   const [serverCheckStatus, setServerCheckStatus] = useState<string | null>(null);
   const [serverUnreachable, setServerUnreachable] = useState(false);
+  const [linkMode, setLinkMode] = useState(false);
+  const [linkEmail, setLinkEmail] = useState('');
+  const [linkCode, setLinkCode] = useState('');
 
   useEffect(() => {
     if (initialNotice) {
@@ -123,6 +127,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       onAuthenticated(res.user);
     } catch (err: any) {
       const msg = err.message || 'No se pudo iniciar sesión.';
+      setError(msg);
+      if (isNativeApp() && /404|servidor|conectar|URL/i.test(msg)) {
+        setServerUnreachable(true);
+        setShowServerConfig(true);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeviceLinkLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ user: User }>('/api/auth/device-link/exchange', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: linkEmail.trim(),
+          code: linkCode.trim(),
+        }),
+      });
+      onAuthenticated(res.user);
+    } catch (err: any) {
+      const msg = err.message || 'No se pudo vincular el dispositivo.';
       setError(msg);
       if (isNativeApp() && /404|servidor|conectar|URL/i.test(msg)) {
         setServerUnreachable(true);
@@ -463,7 +492,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           )}
 
-          {mode === 'login' && (
+          {mode === 'login' && !linkMode && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
@@ -478,7 +507,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-4 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
                 />
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Puedes entrar con tu correo o con tu @usuario (con o sin @).
+                  Puedes entrar con tu correo o con tu @usuario en web y APK al mismo tiempo.
                 </p>
               </div>
               <div>
@@ -514,6 +543,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <ArrowRight className="w-4 h-4" />
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  if (!linkEmail && identifier.includes('@')) setLinkEmail(identifier.trim());
+                  setLinkMode(true);
+                }}
+                className="w-full min-h-[42px] rounded-2xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-900 dark:text-sky-100 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Link2 className="w-4 h-4 text-sky-600 dark:text-sky-300" />
+                <span>¿Ya tienes sesión abierta en la web? Vincular con código</span>
+              </button>
+
               {!isNativeApp() && (
                 <>
                   <div className="relative my-4 flex items-center justify-center">
@@ -534,6 +576,60 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </button>
                 </>
               )}
+            </form>
+          )}
+
+          {mode === 'login' && linkMode && (
+            <form onSubmit={handleDeviceLinkLogin} className="space-y-4">
+              <div className="rounded-2xl bg-sky-50/80 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 p-3.5 text-xs text-sky-900 dark:text-sky-100 leading-relaxed">
+                En tu sesión abierta (web o APK), ve a <strong>Mi perfil → Ajustes → Sesión simultánea Web y APK</strong> y toca <strong>Generar código para APK</strong>. Tu otra sesión seguirá abierta al mismo tiempo.
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  Correo de tu cuenta
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={linkEmail}
+                  onChange={(e) => setLinkEmail(e.target.value)}
+                  placeholder="tu@gmail.com"
+                  className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-4 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  Código de vinculación (6 dígitos)
+                </label>
+                <input
+                  type="text"
+                  required
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={linkCode}
+                  onChange={(e) => setLinkCode(e.target.value.replace(/\D/g, ''))}
+                  placeholder="123456"
+                  className="w-full min-h-[44px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-4 text-base font-mono-num tracking-widest focus:outline-none focus:ring-2 focus:ring-violet-500"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full min-h-[46px] rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <Link2 className="w-4 h-4" />
+                <span>{loading ? 'Conectando...' : 'Abrir sesión simultánea aquí'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkMode(false);
+                  setError(null);
+                }}
+                className="w-full text-xs text-slate-500 hover:text-violet-600 font-medium py-1"
+              >
+                Volver a entrar con contraseña
+              </button>
             </form>
           )}
 

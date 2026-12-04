@@ -116,12 +116,20 @@ export async function apiFetch<T = any>(
   const isJson = contentType.includes('application/json');
   const data = isJson ? await res.json() : await res.text();
 
-  if (path === '/api/auth/logout' || path === '/api/auth/account/me') {
+  if (
+    path === '/api/auth/logout' ||
+    (path === '/api/auth/account/me' && options.method === 'DELETE')
+  ) {
     clearNativeSessionToken();
   }
 
   if (!res.ok) {
-    if (res.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/register') {
+    if (
+      res.status === 401 &&
+      path !== '/api/auth/login' &&
+      path !== '/api/auth/register' &&
+      path !== '/api/auth/device-link/exchange'
+    ) {
       clearNativeSessionToken();
     }
     if (!isJson && (res.status === 404 || res.status >= 500)) {
