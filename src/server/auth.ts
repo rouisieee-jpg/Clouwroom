@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { db } from '../db/index.ts';
 import { users, sessions } from '../db/schema.ts';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
 
 export const SESSION_COOKIE_NAME = 'playclouw_session';
@@ -181,13 +181,7 @@ export function sanitizeUser(row: typeof users.$inferSelect): AuthUser {
 }
 
 export async function isInitialAdminCandidate(email: string): Promise<boolean> {
-  if (email.toLowerCase() === INITIAL_ADMIN_EMAIL.toLowerCase()) {
-    return true;
-  }
-  const [{ countVal }] = await db
-    .select({ countVal: sql<number>`COUNT(*)::int` })
-    .from(users);
-  return Number(countVal) === 0;
+  return email.trim().toLowerCase() === INITIAL_ADMIN_EMAIL.toLowerCase();
 }
 
 export function csrfProtection(req: Request, res: Response, next: NextFunction) {
