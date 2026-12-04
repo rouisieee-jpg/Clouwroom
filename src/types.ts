@@ -158,7 +158,7 @@ export interface PlaylistItem {
 
 export interface ConversationItem {
   id: number;
-  type: 'general' | 'private' | 'duo' | 'room';
+  type: 'general' | 'activities' | 'private' | 'duo' | 'room';
   title: string;
   displayTitle: string;
   peerAvatar: string | null;
@@ -185,6 +185,12 @@ export interface ChatMessage {
   replyToId: number | null;
   isEdited: boolean;
   isDeleted: boolean;
+  isActivityPrompt?: boolean;
+  activityTitle?: string | null;
+  isPinned?: boolean;
+  pinnedAt?: string | null;
+  starAwarded?: boolean;
+  starAwardedAt?: string | null;
   createdAt: string;
   reactions: { emoji: string; userId: number; alias?: string }[];
 }
@@ -230,7 +236,7 @@ export type SubView =
   | null
   | { type: 'game_room'; roomId: number }
   | { type: 'creative'; initialMode?: string }
-  | { type: 'chat'; conversationId?: number }
+  | { type: 'chat'; conversationId?: number; preferActivities?: boolean }
   | { type: 'member_profile'; userId: number }
   | { type: 'settings' }
   | { type: 'admin' };

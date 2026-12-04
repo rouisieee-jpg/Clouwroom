@@ -25,7 +25,7 @@ import {
   verifyPassword,
 } from './auth.ts';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { ensureInitialTeamData } from './seed.ts';
+import { ensureInitialTeamData, ensureUserInDefaultChats } from './seed.ts';
 import { realtimeHub } from './realtimeHub.ts';
 
 export const authRouter = Router();
@@ -169,6 +169,10 @@ authRouter.post('/register', async (req, res) => {
       }
     }
 
+    if (assignedStatus === 'approved') {
+      await ensureUserInDefaultChats(created.id);
+    }
+
     const rawToken = await createSessionCookie(created.id, res);
     const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
     return res.status(201).json({
@@ -223,6 +227,9 @@ authRouter.post('/login', async (req, res) => {
     }
 
     await db.update(users).set({ lastActiveAt: new Date() }).where(eq(users.id, userRow.id));
+    if (userRow.status === 'approved') {
+      await ensureUserInDefaultChats(userRow.id);
+    }
     const rawToken = await createSessionCookie(userRow.id, res);
     const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
 
@@ -272,6 +279,9 @@ authRouter.post('/google', async (req, res) => {
         await db.update(users).set({ uid: decoded.uid, lastActiveAt: new Date() }).where(eq(users.id, existing.id));
       } else {
         await db.update(users).set({ lastActiveAt: new Date() }).where(eq(users.id, existing.id));
+      }
+      if (existing.status === 'approved') {
+        await ensureUserInDefaultChats(existing.id);
       }
       const rawToken = await createSessionCookie(existing.id, res);
       const isCapacitor = req.headers['x-client-platform'] === 'capacitor';
@@ -336,6 +346,10 @@ authRouter.post('/google', async (req, res) => {
         .update(invites)
         .set({ usesCount: sql`${invites.usesCount} + 1` })
         .where(eq(invites.id, usedInviteId));
+    }
+
+    if (assignedStatus === 'approved') {
+      await ensureUserInDefaultChats(created.id);
     }
 
     const rawToken = await createSessionCookie(created.id, res);
@@ -425,6 +439,10 @@ authRouter.post('/redeem-invite', requireAuth, async (req: AuthRequest, res) => 
       .update(invites)
       .set({ usesCount: sql`${invites.usesCount} + 1` })
       .where(eq(invites.id, inviteRow.id));
+
+    if (newStatus === 'approved') {
+      await ensureUserInDefaultChats(updated.id);
+    }
 
     return res.json({ user: sanitizeUser(updated) });
   } catch (err) {

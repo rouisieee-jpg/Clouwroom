@@ -29,7 +29,7 @@ import { and, desc, eq, gte, inArray, lte, ne, or, sql } from 'drizzle-orm';
 import { AuthRequest, requireApproved } from './auth.ts';
 import { awardCompletionStar, createNotificationIfEnabled } from './starEngine.ts';
 import { realtimeHub } from './realtimeHub.ts';
-import { ensureInitialTeamData } from './seed.ts';
+import { ensureInitialTeamData, ensureUserInDefaultChats } from './seed.ts';
 
 export const coreRouter = Router();
 coreRouter.use(requireApproved);
@@ -1163,21 +1163,8 @@ coreRouter.post('/playlists/:id/tracks', async (req: AuthRequest, res) => {
 // 7. Chat & Messaging
 coreRouter.get('/chat/conversations', async (req: AuthRequest, res) => {
   try {
-    await ensureInitialTeamData();
     const me = req.authUser!;
-
-    // Ensure current user is a member of the General conversation
-    const [generalConv] = await db
-      .select()
-      .from(conversations)
-      .where(eq(conversations.type, 'general'));
-
-    if (generalConv) {
-      await db
-        .insert(conversationMembers)
-        .values({ conversationId: generalConv.id, userId: me.id })
-        .onConflictDoNothing();
-    }
+    const activitiesConvId = await ensureUserInDefaultChats(me.id);
 
     const myMemberships = await db
       .select({
@@ -1250,7 +1237,10 @@ coreRouter.get('/chat/conversations', async (req: AuthRequest, res) => {
       });
     }
 
-    return res.json({ conversations: result });
+    const typePriority = (t: string) => (t === 'activities' ? 0 : t === 'general' ? 1 : 2);
+    result.sort((a, b) => typePriority(a.type) - typePriority(b.type));
+
+    return res.json({ conversations: result, activitiesConvId });
   } catch (err) {
     console.error('Chat conversations error:', err);
     return res.status(500).json({ error: 'Error cargando conversaciones.' });
@@ -1404,7 +1394,7 @@ coreRouter.post('/chat/conversations/:id/messages', async (req: AuthRequest, res
   try {
     const convId = Number(req.params.id);
     const me = req.authUser!;
-    const { content, imageDataUrl, replyToId } = req.body || {};
+    const { content, imageDataUrl, replyToId, isActivityPrompt, activityTitle, pinMessage } = req.body || {};
 
     const [membership] = await db
       .select()
@@ -1419,14 +1409,25 @@ coreRouter.post('/chat/conversations/:id/messages', async (req: AuthRequest, res
       return res.status(400).json({ error: 'Escribe un mensaje o adjunta una imagen.' });
     }
 
+    const isAdminActivity = me.role === 'admin' && Boolean(isActivityPrompt);
+    const shouldPin = me.role === 'admin' && Boolean(pinMessage);
+    const cleanActTitle = isAdminActivity && typeof activityTitle === 'string' && activityTitle.trim()
+      ? activityTitle.trim().slice(0, 90)
+      : null;
+
     const [created] = await db
       .insert(messages)
       .values({
         conversationId: convId,
         senderId: me.id,
-        content: cleanContent || 'Imagen adjunta',
+        content: cleanContent || (isAdminActivity ? 'Actividad con imagen' : 'Imagen adjunta'),
         imageDataUrl: validImage,
         replyToId: typeof replyToId === 'number' ? replyToId : null,
+        isActivityPrompt: isAdminActivity,
+        activityTitle: cleanActTitle,
+        isPinned: shouldPin,
+        pinnedAt: shouldPin ? new Date() : null,
+        pinnedById: shouldPin ? me.id : null,
       })
       .returning();
 
@@ -1455,8 +1456,10 @@ coreRouter.post('/chat/conversations/:id/messages', async (req: AuthRequest, res
         if (blocked.length === 0) {
           await createNotificationIfEnabled({
             userId: m.userId,
-            type: 'new_message',
-            title: `Nuevo mensaje de ${me.alias}`,
+            type: isAdminActivity ? 'new_activity' : 'new_message',
+            title: isAdminActivity
+              ? `Nueva actividad en el chat: ${cleanActTitle || me.alias}`
+              : `Nuevo mensaje de ${me.alias}`,
             body: cleanContent.slice(0, 80) || 'Envió una imagen',
             linkTarget: `chat:${convId}`,
           });
@@ -1582,6 +1585,101 @@ coreRouter.patch('/chat/conversations/:id/mute', async (req: AuthRequest, res) =
   } catch (err) {
     console.error('Mute error:', err);
     return res.status(500).json({ error: 'Error al actualizar silencio.' });
+  }
+});
+
+// Admin-only: Pin or unpin a message in a chat
+coreRouter.patch('/chat/messages/:id/pin', async (req: AuthRequest, res) => {
+  try {
+    const me = req.authUser!;
+    if (me.role !== 'admin') {
+      return res.status(403).json({ error: 'Solo administración puede fijar mensajes en el chat.' });
+    }
+    const msgId = Number(req.params.id);
+    if (!Number.isInteger(msgId) || msgId <= 0) {
+      return res.status(400).json({ error: 'ID de mensaje inválido.' });
+    }
+    const [existing] = await db.select().from(messages).where(eq(messages.id, msgId));
+    if (!existing || existing.isDeleted) {
+      return res.status(404).json({ error: 'Mensaje no encontrado.' });
+    }
+
+    const nextPinned = typeof req.body?.pinned === 'boolean' ? req.body.pinned : !existing.isPinned;
+    const [updated] = await db
+      .update(messages)
+      .set({
+        isPinned: nextPinned,
+        pinnedAt: nextPinned ? new Date() : null,
+        pinnedById: nextPinned ? me.id : null,
+      })
+      .where(eq(messages.id, msgId))
+      .returning();
+
+    realtimeHub.broadcast(`chat:${existing.conversationId}`, 'chat:pinned', {
+      messageId: msgId,
+      isPinned: nextPinned,
+    });
+
+    return res.json({ message: updated, isPinned: nextPinned });
+  } catch (err) {
+    console.error('Pin message error:', err);
+    return res.status(500).json({ error: 'No se pudo fijar el mensaje.' });
+  }
+});
+
+// Admin-only: Award +1 permanent star to an image submitted in chat
+coreRouter.post('/chat/messages/:id/award-star', async (req: AuthRequest, res) => {
+  try {
+    const me = req.authUser!;
+    if (me.role !== 'admin') {
+      return res.status(403).json({ error: 'Solo administración puede otorgar estrellas en el chat.' });
+    }
+    const msgId = Number(req.params.id);
+    if (!Number.isInteger(msgId) || msgId <= 0) {
+      return res.status(400).json({ error: 'ID de mensaje inválido.' });
+    }
+
+    const [msg] = await db.select().from(messages).where(eq(messages.id, msgId));
+    if (!msg || msg.isDeleted) {
+      return res.status(404).json({ error: 'Mensaje no encontrado.' });
+    }
+    if (!msg.imageDataUrl) {
+      return res.status(400).json({ error: 'Solo puedes otorgar estrella a mensajes con imagen enviada.' });
+    }
+    if (msg.starAwarded) {
+      return res.json({ ok: true, alreadyAwarded: true });
+    }
+
+    const activityTitleRaw = typeof req.body?.activityName === 'string' && req.body.activityName.trim()
+      ? req.body.activityName.trim()
+      : msg.activityTitle || 'Actividad con imagen en chat';
+
+    const starResult = await awardCompletionStar({
+      userId: msg.senderId,
+      activityName: activityTitleRaw.slice(0, 80),
+      activityType: 'activity',
+      referenceUid: `chat_activity_msg:${msg.id}`,
+    });
+
+    await db
+      .update(messages)
+      .set({
+        starAwarded: true,
+        starAwardedById: me.id,
+        starAwardedAt: new Date(),
+      })
+      .where(eq(messages.id, msg.id));
+
+    realtimeHub.broadcast(`chat:${msg.conversationId}`, 'chat:starred', {
+      messageId: msg.id,
+      userId: msg.senderId,
+      starAwarded: true,
+    });
+
+    return res.json({ ok: true, starResult });
+  } catch (err) {
+    console.error('Award chat star error:', err);
+    return res.status(500).json({ error: 'No se pudo otorgar la estrella.' });
   }
 });
 

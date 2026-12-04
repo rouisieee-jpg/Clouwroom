@@ -409,8 +409,10 @@ export default function App() {
             <ChatView
               currentUser={user}
               initialConversationId={subView.conversationId}
+              preferActivities={subView.preferActivities}
               onBack={() => setSubView(null)}
               onOpenMemberProfile={(uid) => setSubView({ type: 'member_profile', userId: uid })}
+              onStarUpdated={() => refreshMe()}
             />
           );
         case 'member_profile':
@@ -434,7 +436,15 @@ export default function App() {
           );
         case 'admin':
           if (user.role === 'admin' || user.role === 'moderator') {
-            return <AdminPanelView currentUser={user} onBack={() => setSubView(null)} />;
+            return (
+              <AdminPanelView
+                currentUser={user}
+                onBack={() => setSubView(null)}
+                onOpenActivitiesChat={(convId) =>
+                  setSubView({ type: 'chat', conversationId: convId, preferActivities: true })
+                }
+              />
+            );
           }
           break;
       }

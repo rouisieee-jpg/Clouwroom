@@ -230,7 +230,7 @@ export const drawingLikes = pgTable(
 
 export const conversations = pgTable('conversations', {
   id: serial('id').primaryKey(),
-  type: text('type').notNull().default('general'), // 'general' | 'private' | 'duo' | 'room'
+  type: text('type').notNull().default('general'), // 'general' | 'activities' | 'private' | 'duo' | 'room'
   title: text('title').notNull(),
   createdById: integer('created_by_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -263,6 +263,14 @@ export const messages = pgTable('messages', {
   content: text('content').notNull(),
   imageDataUrl: text('image_data_url'),
   replyToId: integer('reply_to_id'),
+  isActivityPrompt: boolean('is_activity_prompt').notNull().default(false),
+  activityTitle: text('activity_title'),
+  isPinned: boolean('is_pinned').notNull().default(false),
+  pinnedAt: timestamp('pinned_at'),
+  pinnedById: integer('pinned_by_id').references(() => users.id, { onDelete: 'set null' }),
+  starAwarded: boolean('star_awarded').notNull().default(false),
+  starAwardedById: integer('star_awarded_by_id').references(() => users.id, { onDelete: 'set null' }),
+  starAwardedAt: timestamp('star_awarded_at'),
   isEdited: boolean('is_edited').notNull().default(false),
   isDeleted: boolean('is_deleted').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),

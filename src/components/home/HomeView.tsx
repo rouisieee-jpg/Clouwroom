@@ -313,13 +313,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onOpenSubView({ type: 'chat' })}
+            onClick={() => onOpenSubView({ type: 'chat', preferActivities: true })}
             className="min-h-[88px] rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-4 text-left hover:border-violet-300 dark:hover:border-violet-700 transition-all active:scale-[0.99] shadow-sm flex flex-col justify-between"
           >
             <MessageCircle className="w-5 h-5 text-violet-600 dark:text-violet-300" />
             <div>
-              <p className="text-sm font-bold text-[#181528] dark:text-white">Chat de equipo</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">General y privados</p>
+              <p className="text-sm font-bold text-[#181528] dark:text-white">Chat y actividades</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Actividades, fotos y chat</p>
             </div>
           </button>
 
@@ -341,17 +341,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Pending Turns & Rooms */}
         <section className="rounded-3xl bg-white dark:bg-[#181528] border border-violet-100 dark:border-violet-900/60 p-5 md:p-6 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between gap-2 mb-4">
             <h2 className="text-base font-bold text-[#181528] dark:text-white">
               Actividades y turnos pendientes
             </h2>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('games')}
-              className="text-xs font-medium text-violet-700 dark:text-violet-300 hover:underline"
-            >
-              Ver todas
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onOpenSubView({ type: 'chat', preferActivities: true })}
+                className="text-xs font-semibold text-sky-700 dark:text-sky-300 hover:underline"
+              >
+                Chat de actividades
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('games')}
+                className="text-xs font-medium text-violet-700 dark:text-violet-300 hover:underline"
+              >
+                Ver todas
+              </button>
+            </div>
           </div>
 
           <div className="space-y-3">

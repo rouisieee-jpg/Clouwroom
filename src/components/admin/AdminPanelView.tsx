@@ -7,7 +7,10 @@ import {
   CalendarPlus,
   Check,
   Copy,
+  Image as ImageIcon,
   KeyRound,
+  MessageCircle,
+  Pin,
   Plus,
   Shield,
   ShieldAlert,
@@ -19,16 +22,21 @@ import {
   X,
 } from 'lucide-react';
 import { GAME_CATALOG } from '../../data/gameCatalog';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, compressImageFile } from '../../lib/api';
 import { User } from '../../types';
 import { Avatar } from '../ui/Avatar';
 
 interface AdminPanelViewProps {
   currentUser: User;
   onBack: () => void;
+  onOpenActivitiesChat?: (convId?: number) => void;
 }
 
-export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onBack }) => {
+export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
+  currentUser,
+  onBack,
+  onOpenActivitiesChat,
+}) => {
   const [tab, setTab] = useState<'members' | 'analytics' | 'stars' | 'activities' | 'reports'>('members');
   const [members, setMembers] = useState<any[]>([]);
   const [invites, setInvites] = useState<any[]>([]);
@@ -54,6 +62,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
   const [actDeadlineAt, setActDeadlineAt] = useState('');
   const [actIsOfDay, setActIsOfDay] = useState(false);
   const [actIsEvent, setActIsEvent] = useState(false);
+  const [actImageDataUrl, setActImageDataUrl] = useState<string | null>(null);
+  const [actPostToChat, setActPostToChat] = useState(true);
+  const [actPinInChat, setActPinInChat] = useState(true);
+  const [actFeedback, setActFeedback] = useState<{ text: string; convId?: number | null } | null>(null);
+  const [savingActivity, setSavingActivity] = useState(false);
 
   const [corrTargetUserId, setCorrTargetUserId] = useState<number | null>(null);
   const [corrEntryId, setCorrEntryId] = useState<number | null>(null);
@@ -178,28 +191,59 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
     await loadAll();
   };
 
+  const handleActImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 960);
+      setActImageDataUrl(compressed);
+    } catch {
+      setActFeedback({ text: 'No se pudo procesar la imagen seleccionada.' });
+    }
+  };
+
   const handleCreateActivity = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiFetch('/api/admin/activities', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: actTitle,
-        description: actDesc,
-        category: actCategory,
-        mode: actMode,
-        gameKey: actGameKey || null,
-        status: actStatus,
-        scheduledAt: actScheduledAt || null,
-        deadlineAt: actDeadlineAt || null,
-        isActivityOfDay: actIsOfDay,
-        isEvent: actIsEvent,
-      }),
-    });
-    setActTitle('');
-    setActDesc('');
-    setActScheduledAt('');
-    setActDeadlineAt('');
-    await loadAll();
+    setActFeedback(null);
+    setSavingActivity(true);
+    try {
+      const res = await apiFetch<{ activity: any; activitiesConvId?: number | null }>('/api/admin/activities', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: actTitle,
+          description: actDesc,
+          category: actCategory,
+          mode: actMode,
+          gameKey: actGameKey || null,
+          status: actStatus,
+          scheduledAt: actScheduledAt || null,
+          deadlineAt: actDeadlineAt || null,
+          isActivityOfDay: actIsOfDay,
+          isEvent: actIsEvent,
+          imageDataUrl: actImageDataUrl,
+          postToActivitiesChat: actPostToChat,
+          pinInChat: actPinInChat,
+        }),
+      });
+      setActTitle('');
+      setActDesc('');
+      setActScheduledAt('');
+      setActDeadlineAt('');
+      setActImageDataUrl(null);
+      setActFeedback({
+        text:
+          actStatus === 'published' && (actPostToChat || actImageDataUrl)
+            ? 'Actividad guardada y enviada al chat de Actividades del Equipo.'
+            : 'Actividad guardada correctamente.',
+        convId: res.activitiesConvId,
+      });
+      await loadAll();
+    } catch (err: any) {
+      setActFeedback({ text: err.message || 'No se pudo guardar la actividad.' });
+    } finally {
+      setSavingActivity(false);
+    }
   };
 
   const handleUpdateActivityStatus = async (id: number, status: string) => {
@@ -907,7 +951,28 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
                 className="w-full min-h-[40px] rounded-2xl border border-violet-200 dark:border-violet-800 bg-[#FAF9FE] dark:bg-[#120F20] px-3 text-xs"
               />
             </div>
-            <div className="flex items-center gap-4 text-xs">
+            <div className="space-y-2 pt-1">
+              <label className="cursor-pointer w-full min-h-[42px] px-3.5 rounded-2xl border border-dashed border-violet-300 dark:border-violet-700 bg-[#FAF9FE] dark:bg-[#120F20] flex items-center justify-center gap-2 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-[#211D35]">
+                <ImageIcon className="w-4 h-4" />
+                <span>{actImageDataUrl ? 'Cambiar imagen de la actividad' : 'Adjuntar imagen para el chat (opcional)'}</span>
+                <input type="file" accept="image/*" onChange={handleActImagePick} className="hidden" />
+              </label>
+              {actImageDataUrl && (
+                <div className="relative rounded-2xl overflow-hidden border border-violet-200 dark:border-violet-800">
+                  <img src={actImageDataUrl} alt="Vista previa" className="max-h-40 w-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setActImageDataUrl(null)}
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center"
+                    aria-label="Quitar imagen"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <label className="inline-flex items-center gap-1.5">
                 <input type="checkbox" checked={actIsOfDay} onChange={(e) => setActIsOfDay(e.target.checked)} className="accent-violet-600" />
                 Actividad del día
@@ -916,9 +981,41 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onB
                 <input type="checkbox" checked={actIsEvent} onChange={(e) => setActIsEvent(e.target.checked)} className="accent-violet-600" />
                 Marcar como evento
               </label>
+              <label className="inline-flex items-center gap-1.5 font-semibold text-violet-700 dark:text-violet-300">
+                <input type="checkbox" checked={actPostToChat} onChange={(e) => setActPostToChat(e.target.checked)} className="accent-violet-600" />
+                Publicar en chat de Actividades
+              </label>
+              {actPostToChat && (
+                <label className="inline-flex items-center gap-1.5">
+                  <input type="checkbox" checked={actPinInChat} onChange={(e) => setActPinInChat(e.target.checked)} className="accent-violet-600" />
+                  <Pin className="w-3 h-3 text-violet-600" />
+                  Fijar mensaje
+                </label>
+              )}
             </div>
-            <button type="submit" className="w-full min-h-[42px] rounded-2xl bg-violet-600 text-white text-sm font-semibold">
-              Guardar actividad
+
+            {actFeedback && (
+              <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-3 text-xs text-emerald-800 dark:text-emerald-200 space-y-2">
+                <p className="font-semibold">{actFeedback.text}</p>
+                {onOpenActivitiesChat && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenActivitiesChat(actFeedback.convId || undefined)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-semibold"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    Abrir chat de Actividades
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingActivity}
+              className="w-full min-h-[42px] rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold disabled:opacity-60"
+            >
+              {savingActivity ? 'Guardando...' : 'Guardar actividad'}
             </button>
           </form>
 

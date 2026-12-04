@@ -1,13 +1,14 @@
 import { db } from '../db/index.ts';
 import {
   badges,
+  conversationMembers,
   conversations,
   musicItems,
   playlists,
   playlistTracks,
   activities,
 } from '../db/schema.ts';
-import { count, eq } from 'drizzle-orm';
+import { count, eq, inArray } from 'drizzle-orm';
 
 let seedPromise: Promise<void> | null = null;
 
@@ -19,6 +20,56 @@ export function ensureInitialTeamData(): Promise<void> {
     });
   }
   return seedPromise;
+}
+
+export async function ensureUserInDefaultChats(userId: number): Promise<number | null> {
+  await ensureInitialTeamData();
+
+  let [activitiesConv] = await db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.type, 'activities'));
+
+  if (!activitiesConv) {
+    const [created] = await db
+      .insert(conversations)
+      .values({
+        type: 'activities',
+        title: 'Actividades del Equipo',
+      })
+      .returning();
+    activitiesConv = created;
+  }
+
+  let [generalConv] = await db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.type, 'general'));
+
+  if (!generalConv) {
+    const [created] = await db
+      .insert(conversations)
+      .values({
+        type: 'general',
+        title: 'Chat General del Equipo',
+      })
+      .returning();
+    generalConv = created;
+  }
+
+  const defaultConvs = await db
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(inArray(conversations.type, ['general', 'activities']));
+
+  for (const conv of defaultConvs) {
+    await db
+      .insert(conversationMembers)
+      .values({ conversationId: conv.id, userId })
+      .onConflictDoNothing();
+  }
+
+  return activitiesConv?.id || null;
 }
 
 async function runSeed() {
@@ -94,7 +145,7 @@ async function runSeed() {
     await db.insert(badges).values(b).onConflictDoNothing({ target: badges.key });
   }
 
-  // 2. Ensure General Team Chat conversation exists
+  // 2. Ensure General Team Chat and Activities Chat exist
   const existingGeneral = await db
     .select()
     .from(conversations)
@@ -104,6 +155,18 @@ async function runSeed() {
     await db.insert(conversations).values({
       type: 'general',
       title: 'Chat General del Equipo',
+    });
+  }
+
+  const existingActivities = await db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.type, 'activities'));
+
+  if (existingActivities.length === 0) {
+    await db.insert(conversations).values({
+      type: 'activities',
+      title: 'Actividades del Equipo',
     });
   }
 

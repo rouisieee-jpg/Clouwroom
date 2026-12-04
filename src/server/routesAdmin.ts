@@ -7,6 +7,7 @@ import {
   gameParticipants,
   gameRooms,
   invites,
+  messages,
   notifications,
   passwordResets,
   reports,
@@ -19,6 +20,7 @@ import { and, desc, eq, gt, gte, isNull, or, sql } from 'drizzle-orm';
 import { AuthRequest, hashToken, requireAdmin } from './auth.ts';
 import { createNotificationIfEnabled, recalculateUserStars } from './starEngine.ts';
 import { realtimeHub } from './realtimeHub.ts';
+import { ensureUserInDefaultChats } from './seed.ts';
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
@@ -83,6 +85,7 @@ adminRouter.patch('/members/:id', async (req: AuthRequest, res) => {
     if (!updated) return res.status(404).json({ error: 'Integrante no encontrado.' });
 
     if (status === 'approved') {
+      await ensureUserInDefaultChats(targetId);
       await createNotificationIfEnabled({
         userId: targetId,
         type: 'new_activity',
@@ -516,6 +519,9 @@ adminRouter.post('/activities', async (req: AuthRequest, res) => {
       isEvent,
       scheduledAt,
       deadlineAt,
+      imageDataUrl,
+      postToActivitiesChat,
+      pinInChat,
     } = req.body || {};
 
     if (!title || !description || !category) {
@@ -547,7 +553,44 @@ adminRouter.post('/activities', async (req: AuthRequest, res) => {
       })
       .returning();
 
+    let activitiesConvId: number | null = null;
+    const validImage =
+      typeof imageDataUrl === 'string' &&
+      imageDataUrl.trim().startsWith('data:image/') &&
+      imageDataUrl.trim().length <= 1_800_000
+        ? imageDataUrl.trim()
+        : null;
+
     if (finalStatus === 'published') {
+      if (postToActivitiesChat || validImage) {
+        activitiesConvId = await ensureUserInDefaultChats(admin.id);
+        if (activitiesConvId) {
+          const shouldPin = Boolean(pinInChat);
+          const [postedMsg] = await db
+            .insert(messages)
+            .values({
+              conversationId: activitiesConvId,
+              senderId: admin.id,
+              content: created.description,
+              imageDataUrl: validImage,
+              isActivityPrompt: true,
+              activityTitle: created.title,
+              isPinned: shouldPin,
+              pinnedAt: shouldPin ? new Date() : null,
+              pinnedById: shouldPin ? admin.id : null,
+            })
+            .returning();
+
+          realtimeHub.broadcast(`chat:${activitiesConvId}`, 'chat:message', {
+            ...postedMsg,
+            senderAlias: admin.alias,
+            senderUsername: admin.username,
+            senderAvatar: admin.avatarUrl,
+            reactions: [],
+          });
+        }
+      }
+
       const approvedMembers = await db.select({ id: users.id }).from(users).where(eq(users.status, 'approved'));
       for (const m of approvedMembers) {
         await createNotificationIfEnabled({
@@ -555,13 +598,13 @@ adminRouter.post('/activities', async (req: AuthRequest, res) => {
           type: created.isEvent ? 'upcoming_event' : 'new_activity',
           title: created.isEvent ? `Próximo evento: ${created.title}` : `Nueva actividad: ${created.title}`,
           body: created.description.slice(0, 90),
-          linkTarget: 'home',
+          linkTarget: activitiesConvId ? `chat:${activitiesConvId}` : 'home',
         });
       }
       realtimeHub.broadcast('team:global', 'activity:published', created);
     }
 
-    return res.status(201).json({ activity: created });
+    return res.status(201).json({ activity: created, activitiesConvId });
   } catch (err) {
     console.error('Admin create activity error:', err);
     return res.status(500).json({ error: 'No se pudo crear la actividad.' });
