@@ -459,6 +459,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}
+              {error.includes('Google') && !isNativeApp() && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGoogleSignIn}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-semibold mr-2"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Entrar con Google ahora</span>
+                </button>
+              )}
               {error.includes('Recuperar') && mode !== 'reset' && (
                 <button
                   type="button"

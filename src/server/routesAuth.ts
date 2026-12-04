@@ -98,7 +98,7 @@ authRouter.post('/register', async (req, res) => {
         return res.status(409).json({
           code: 'GOOGLE_ACCOUNT_NEEDS_PASSWORD',
           error:
-            'Tu correo ya está registrado con Google. Toca "Recuperar" para crear tu contraseña, o créala desde la web en Mi perfil → Editar perfil y ajustes.',
+            'Tu correo ya está registrado con Google y aún no tiene contraseña. En la web entra con "Continuar con Google" y ve a Mi perfil → Ajustes para crear tu contraseña, vincular tu APK o empezar de cero.',
         });
       }
       return res.status(409).json({
